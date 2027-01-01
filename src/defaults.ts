@@ -24,7 +24,7 @@ export const MAP_DEFAULTS = {
   padding_pct: 10,
   gestures: "locked",
   tile_provider: "auto",
-  zoom_to_fit: false,
+  zoom_to_fit: true,
 };
 
 export const POLYLINE_DEFAULTS = {

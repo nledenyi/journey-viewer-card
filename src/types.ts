@@ -125,8 +125,9 @@ export interface SourceConfig {
   name: string;
   /** HA entity whose attributes.trips[] is rendered. Optional in dev mode. */
   entity?: string;
-  /** Default polyline color for this source if color_by=solid. */
+  /** Line color for this source's trips if color_by=solid. */
   color?: string;
+  /** Icon beside the trip label. */
   icon?: string;
   /** HA service to call to lazy-load a single trip's route polyline. Format
    *  "domain.service". Default "toyota.get_trip_route" for the canonical
@@ -146,6 +147,8 @@ export interface SourceConfig {
 export interface MapConfig {
   height?: number;
   zoom_to_fit?: boolean;
+  /** Space around a fitted route, in pixels. The name is a mistake that
+   *  stayed for existing configs. */
   padding_pct?: number;
   gestures?: "locked" | "enabled";
   /** "auto" (default) darkens the map with a dark theme, "openstreetmap"
@@ -164,8 +167,8 @@ export interface MapConfig {
     palette?: Record<string, string>;
   };
   markers?: {
-    start?: { color?: string; icon?: string };
-    end?: { color?: string; icon?: string };
+    start?: { color?: string };
+    end?: { color?: string };
     behaviours?: {
       enabled?: boolean;
       style?: {

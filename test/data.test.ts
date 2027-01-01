@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collectTrips, normalizeFromHass, sortTrips } from "../src/data.js";
+import { collectTrips, normalizeFromHass, previousTrip, sortTrips } from "../src/data.js";
 import { getByPath } from "../src/lookup.js";
 import type { Trip } from "../src/types.js";
 
@@ -69,7 +69,7 @@ describe("sortTrips", () => {
     ).toBe("yx"));
   it("puts a missing start_ts last in newest_first", () =>
     expect(ids(sortTrips([t("z"), ...list], "newest_first"))).toBe("cbaz"));
-  it.fails("one unparseable start_ts does not break the order of the rest", () =>
+  it("one unparseable start_ts does not break the order of the rest", () =>
     expect(
       ids(
         sortTrips(
@@ -82,6 +82,21 @@ describe("sortTrips", () => {
         ),
       ).replace("?", ""),
     ).toBe("ca"));
+});
+
+describe("previousTrip", () => {
+  const list = [
+    t("car2", undefined, { source_entity: "car" }),
+    t("run", undefined, { source_entity: "watch", activity_type: "run" }),
+    t("ride", undefined, { source_entity: "watch", activity_type: "ride" }),
+    t("car1", undefined, { source_entity: "car" }),
+  ];
+  it("skips other sensors and other activities", () => {
+    expect(previousTrip(list, 0, "newest_first")?.id).toBe("car1");
+    expect(previousTrip(list, 1, "newest_first")).toBeUndefined();
+    expect(previousTrip(list, 3, "oldest_first")?.id).toBe("car2");
+    expect(previousTrip(list, 0, "oldest_first")).toBeUndefined();
+  });
 });
 
 describe("getByPath", () => {

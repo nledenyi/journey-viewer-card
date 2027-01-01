@@ -25,9 +25,29 @@ export function normalizeFromHass(
     if (!ent?.attributes) continue;
     const trips = collectTrips(ent.attributes.trips);
     for (const t of trips)
-      out.push({ ...t, source: t.source ?? src.name, source_entity: src.entity });
+      if (t && typeof t === "object") out.push({ ...t, source: t.source ?? src.name, source_entity: src.entity });
   }
   return out;
+}
+
+/** Identifies a trip across updates. Includes the entity, because two sources
+ *  may use the same ids. */
+export function tripKey(trip: Trip): string {
+  return `${trip.source_entity ?? ""}|${trip.id ?? trip.start_ts}`;
+}
+
+/** The newest trip older than `trips[index]` that it can be compared with:
+ *  same sensor, same kind of activity. */
+export function previousTrip(
+  trips: Trip[],
+  index: number,
+  order: "newest_first" | "oldest_first",
+): Trip | undefined {
+  const trip = trips[index]!;
+  const older = order === "newest_first" ? trips.slice(index + 1) : trips.slice(0, index).reverse();
+  return older.find(
+    (t) => t.source_entity === trip.source_entity && t.activity_type === trip.activity_type,
+  );
 }
 
 export function sortTrips(
@@ -36,8 +56,8 @@ export function sortTrips(
 ): Trip[] {
   const cp = trips.slice();
   cp.sort((a, b) => {
-    const at = a.start_ts ? Date.parse(a.start_ts) : 0;
-    const bt = b.start_ts ? Date.parse(b.start_ts) : 0;
+    const at = Date.parse(a.start_ts ?? "") || 0;
+    const bt = Date.parse(b.start_ts ?? "") || 0;
     return order === "newest_first" ? bt - at : at - bt;
   });
   return cp;

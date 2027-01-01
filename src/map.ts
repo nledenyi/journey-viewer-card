@@ -1,59 +1,11 @@
 /** Leaflet map wrapper: render one trip's polyline + start/end + behaviour markers. */
 
 import L from "leaflet";
+import { tripKey } from "./data.js";
 import type { MapConfig, RoutePoint, Trip } from "./types.js";
 import { MAP_DEFAULTS, POLYLINE_DEFAULTS } from "./defaults.js";
 import { addTiles, type TilesHass } from "./map-tiles.js";
-
-/** Hardcoded fallback palette used when neither the YAML config nor the theme
- * supplies a color. Picked to be readable on both light and dark base maps. */
-const DEFAULT_PALETTE: Record<string, string> = {
-  ev: "#1d8cf8",
-  ice: "#f6a800",
-  overspeed: "#e63946",
-  highway: "#7b2cbf",
-  solid: "#e63946",
-};
-
-/** Per-key CSS custom property to read off the host element. Lets a theme or
- * card-mod override the palette without touching the YAML config. */
-const PALETTE_CSS_VAR: Record<string, string> = {
-  ev: "--journey-viewer-polyline-ev",
-  ice: "--journey-viewer-polyline-ice",
-  overspeed: "--journey-viewer-polyline-overspeed",
-  highway: "--journey-viewer-polyline-highway",
-  solid: "--journey-viewer-polyline-solid",
-};
-
-/** Resolve the effective polyline palette from (in priority order):
- *  1. YAML config (`map.polyline.palette.<key>`) — highest
- *  2. CSS custom property on the host (e.g. --journey-viewer-polyline-ev)
- *  3. Hardcoded default
- */
-function resolvePalette(
-  host: HTMLElement,
-  yamlPalette: Record<string, string> | undefined,
-): Record<string, string> {
-  const computed = getComputedStyle(host);
-  const out: Record<string, string> = {};
-  for (const key of Object.keys(DEFAULT_PALETTE)) {
-    const yamlVal = yamlPalette?.[key];
-    if (yamlVal) {
-      out[key] = yamlVal;
-      continue;
-    }
-    const cssVar = PALETTE_CSS_VAR[key];
-    if (cssVar) {
-      const cssVal = computed.getPropertyValue(cssVar).trim();
-      if (cssVal) {
-        out[key] = cssVal;
-        continue;
-      }
-    }
-    out[key] = DEFAULT_PALETTE[key]!;
-  }
-  return out;
-}
+import { lineColor } from "./palette.js";
 
 export class TripMap {
   private map?: L.Map;
@@ -66,12 +18,14 @@ export class TripMap {
    *  between slider ticks, after checkpoints were already scheduled). */
   private pendingTimeouts = new Set<ReturnType<typeof setTimeout>>();
   private pendingFrames = new Set<number>();
-  /** Last trip the caller asked us to render. Held so ResizeObserver can
-   *  replay the render when the container transitions from zero-size back
-   *  to laid-out (e.g. after a Lovelace edit-mode exit). Without this,
-   *  invalidateSize() alone leaves stale pane geometry — polyline draws
-   *  at the previous size's pixel coordinates and looks blank. */
-  private lastTrip?: Trip;
+  /** Last trip the caller asked us to render, replayed when the container
+   *  gets a size or changes it. */
+  private last?: { trip: Trip; sourceColor?: string };
+  /** What is on the map now, to skip updates that change nothing on it. */
+  private drawn?: { key: string; content: string; hasRoute: boolean };
+  /** The view the last fit ended on. As long as the map is still there the
+   *  user has not moved it. */
+  private fitted?: { zoom: number; center: L.LatLng };
   private lastSize = { w: 0, h: 0 };
 
   constructor(
@@ -104,7 +58,7 @@ export class TripMap {
     if (!this.map) {
       // Container just gained real dimensions; replay the render that
       // ensure() had to shelve while the box was 0×0.
-      if (this.lastTrip) this.render(this.lastTrip);
+      if (this.last) this.render(this.last.trip, this.last.sourceColor);
       return;
     }
     this.map.invalidateSize();
@@ -112,12 +66,14 @@ export class TripMap {
       Math.abs(width - this.lastSize.w) > 1 ||
       Math.abs(height - this.lastSize.h) > 1;
     this.lastSize = { w: width, h: height };
-    if (sizeChanged && this.lastTrip) {
+    if (sizeChanged && this.last) {
       // Defer one frame so Leaflet's invalidateSize commit fully applies
       // before we re-fit. render() doesn't mutate container size, so this
       // won't loop the observer.
       this.deferFrame(() => {
-        if (this.lastTrip) this.render(this.lastTrip);
+        // invalidateSize() alone leaves the line at the old pixel positions.
+        if (this.drawn) this.drawn.content = "";
+        if (this.last) this.render(this.last.trip, this.last.sourceColor);
       });
     }
   }
@@ -192,28 +148,38 @@ export class TripMap {
     return m;
   }
 
-  /** Replace all trip-specific layers with this trip's data. */
-  render(trip: Trip): void {
-    // Remember regardless of whether ensure() succeeds — if the container is
-    // currently zero-sized, the ResizeObserver (attached in the constructor)
-    // replays this trip once the container is laid out again.
-    this.lastTrip = trip;
+  /** Show this trip. Redraws only when something on the map changed, and keeps
+   *  the user's zoom unless it is another trip or its route just arrived. */
+  render(trip: Trip, sourceColor?: string): void {
+    this.last = { trip, sourceColor };
     const m = this.ensure();
-    if (!m) return;
+    if (!m) return; // No size yet; the ResizeObserver replays this.
 
-    if (this.layer) this.layer.remove();
+    const route = (Array.isArray(trip.route) ? trip.route : []).filter(validCoord);
+    const key = tripKey(trip);
+    const content = JSON.stringify([route, trip.start, trip.end, trip.behaviours, sourceColor]);
+    const was = this.drawn;
+    if (was?.key === key && was.content === content) return;
+    this.drawn = { key, content, hasRoute: route.length > 0 };
+
+    this.layer?.remove();
     this.layer = L.layerGroup().addTo(m);
-
-    if (!trip.route?.length) {
-      this.dropEndpoints(trip);
-      this.fitAndSettle(m, this.collectCoords(trip));
-      return;
-    }
-
-    this.drawPolyline(trip);
+    this.drawPolyline(route, sourceColor);
     this.dropEndpoints(trip);
     this.dropBehaviours(trip);
-    this.fitAndSettle(m, this.collectCoords(trip));
+
+    const routeArrived = route.length > 0 && !was?.hasRoute;
+    if (was?.key === key && !routeArrived && this.userMoved(m)) return;
+    const coords = route.map((p) => [p.lat, p.lon] as [number, number]);
+    for (const c of [trip.start, trip.end]) if (validCoord(c)) coords.push([c.lat, c.lon]);
+    this.fitAndSettle(m, coords);
+  }
+
+  private userMoved(m: L.Map): boolean {
+    if (!this.fitted) return false;
+    const { zoom, center } = this.fitted;
+    // A few pixels of tolerance: resizing rounds the centre.
+    return m.getZoom() !== zoom || m.project(m.getCenter()).distanceTo(m.project(center)) > 5;
   }
 
   /**
@@ -238,24 +204,24 @@ export class TripMap {
 
   // ─── Polyline ─────────────────────────────────────────────────────────────
 
-  private drawPolyline(trip: Trip): void {
+  private drawPolyline(route: RoutePoint[], sourceColor?: string): void {
     const cfg = this.cfg.polyline ?? {};
+    const style = {
+      weight: cfg.weight ?? POLYLINE_DEFAULTS.weight,
+      opacity: cfg.opacity ?? POLYLINE_DEFAULTS.opacity,
+    };
     const colorBy = cfg.color_by ?? POLYLINE_DEFAULTS.color_by;
-    const palette = resolvePalette(this.container, cfg.palette);
-    const weight = cfg.weight ?? POLYLINE_DEFAULTS.weight;
-    const opacity = cfg.opacity ?? POLYLINE_DEFAULTS.opacity;
-
-    const route = trip.route ?? [];
-    if (colorBy === "solid") {
-      const path = route.map((p) => [p.lat, p.lon] as [number, number]);
-      L.polyline(path, { color: palette.solid, weight, opacity }).addTo(this.layer!);
-      return;
-    }
-
-    // Multi-colour: split route into runs of same colour.
-    const segments = splitByColor(route, colorBy, palette);
-    for (const seg of segments) {
-      L.polyline(seg.coords, { color: seg.color, weight, opacity }).addTo(this.layer!);
+    const keyFor = (p: RoutePoint): string => {
+      if (colorBy === "ev") return p.isEv ? "ev" : "ice";
+      if (colorBy === "mode") return `mode_${p.mode ?? 0}`;
+      if (colorBy === "overspeed" || colorBy === "highway") return p[colorBy] ? colorBy : "solid";
+      return "solid";
+    };
+    for (const run of splitRuns(route, keyFor)) {
+      L.polyline(run.coords, {
+        ...style,
+        color: lineColor(run.key, this.cfg.polyline, sourceColor),
+      }).addTo(this.layer!);
     }
   }
 
@@ -294,7 +260,7 @@ export class TripMap {
 
   private dropBehaviours(trip: Trip): void {
     const cfg = this.cfg.markers?.behaviours;
-    if (!cfg?.enabled || !trip.behaviours?.length) return;
+    if (!cfg?.enabled || !Array.isArray(trip.behaviours)) return;
     const goodStyle = cfg.style?.good ?? { color: "#2a9d8f", radius: 6 };
     const badStyle = cfg.style?.bad ?? { color: "#e63946", radius: 8 };
     const tipTpl = cfg.tooltip ?? "{type} severity={severity}";
@@ -302,6 +268,11 @@ export class TripMap {
     for (const b of trip.behaviours) {
       if (!validCoord(b)) continue;
       const style = b.good ? goodStyle : badStyle;
+      // A DOM node: Leaflet writes strings as HTML, and this is sensor data.
+      const tip = document.createElement("span");
+      tip.textContent = tipTpl.replace(/\{(type|severity|ts)\}/g, (_m, k: "type" | "severity" | "ts") =>
+        String(b[k] ?? (k === "ts" ? "" : "?")),
+      );
       L.circleMarker([b.lat, b.lon], {
         radius: style.radius ?? 5,
         color: "#fff",
@@ -309,44 +280,28 @@ export class TripMap {
         fillColor: style.color ?? "#000",
         fillOpacity: 0.9,
       })
-        .bindTooltip(
-          tipTpl
-            .replace("{type}", String(b.type ?? "?"))
-            .replace("{severity}", String(b.severity ?? "?"))
-            .replace("{ts}", String(b.ts ?? "")),
-        )
+        .bindTooltip(tip)
         .addTo(this.layer!);
     }
   }
 
   // ─── Bounds ───────────────────────────────────────────────────────────────
 
-  private collectCoords(trip: Trip): Array<[number, number]> {
-    const all: Array<[number, number]> = (trip.route ?? []).map(
-      (p) => [p.lat, p.lon] as [number, number],
-    );
-    if (validCoord(trip.start)) all.push([trip.start.lat, trip.start.lon]);
-    if (validCoord(trip.end)) all.push([trip.end.lat, trip.end.lon]);
-    return all;
-  }
-
   private fitToBounds(m: L.Map, coords: Array<[number, number]>): void {
+    // Not animated, so that `fitted` is the final view.
     if (!coords.length) {
-      m.setView([0, 0], 2);
-      return;
+      m.setView([0, 0], 2, { animate: false });
+    } else if (this.cfg.zoom_to_fit === false) {
+      m.setView(coords[0]!, 14, { animate: false });
+    } else {
+      const pad = this.cfg.padding_pct ?? MAP_DEFAULTS.padding_pct;
+      m.fitBounds(L.latLngBounds(coords), {
+        padding: [pad, pad],
+        maxZoom: 17,
+        animate: false,
+      });
     }
-    if (!this.cfg.zoom_to_fit && coords.length > 0) {
-      m.setView(coords[0]!, 14);
-      return;
-    }
-    const pad = Math.round(this.cfg.padding_pct ?? MAP_DEFAULTS.padding_pct);
-    const bounds = L.latLngBounds(coords);
-    m.fitBounds(bounds, { padding: [pad, pad], maxZoom: 17 });
-  }
-
-  /** Re-layout after container resize (e.g. dashboard resize). */
-  invalidateSize(): void {
-    this.map?.invalidateSize();
+    this.fitted = { zoom: m.getZoom(), center: m.getCenter() };
   }
 
   destroy(): void {
@@ -360,59 +315,38 @@ export class TripMap {
     this.map?.remove();
     this.map = undefined;
     this.layer = undefined;
-    this.lastTrip = undefined;
+    this.last = undefined;
     this.lastSize = { w: 0, h: 0 };
   }
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
-function validCoord(c: { lat?: number | null; lon?: number | null } | undefined): c is {
+function validCoord(c: { lat?: number | null; lon?: number | null } | null | undefined): c is {
   lat: number;
   lon: number;
 } {
-  return !!c && typeof c.lat === "number" && typeof c.lon === "number";
+  return Number.isFinite(c?.lat) && Number.isFinite(c?.lon);
 }
 
-interface ColoredSegment {
+interface Run {
+  key: string;
   coords: Array<[number, number]>;
-  color: string;
 }
 
-function splitByColor(
-  route: RoutePoint[],
-  colorBy: "ev" | "overspeed" | "highway" | "mode",
-  palette: Record<string, string>,
-): ColoredSegment[] {
-  const out: ColoredSegment[] = [];
-  let current: ColoredSegment | undefined;
-
-  const colorFor = (p: RoutePoint): string => {
-    if (colorBy === "ev") return p.isEv ? palette.ev! : palette.ice!;
-    if (colorBy === "overspeed") return p.overspeed ? palette.overspeed! : palette.solid!;
-    if (colorBy === "highway") return p.highway ? palette.highway! : palette.solid!;
-    if (colorBy === "mode") {
-      // Map small mode ints to palette keys mode_0, mode_1, ...
-      const k = `mode_${p.mode ?? 0}`;
-      return palette[k] ?? palette.solid!;
-    }
-    return palette.solid!;
-  };
-
+/** Split a route into runs of points with the same colour key. Each run starts
+ *  at the last point of the one before, so the line has no gaps. */
+function splitRuns(route: RoutePoint[], keyFor: (p: RoutePoint) => string): Run[] {
+  const out: Run[] = [];
+  let current: Run | undefined;
   for (const p of route) {
-    const c = colorFor(p);
-    if (!current || current.color !== c) {
-      // Bridge: include the last point of the previous segment so the segments
-      // visually connect without gaps where the colour flips.
-      if (current && current.coords.length) {
-        out.push(current);
-        current = { color: c, coords: [current.coords[current.coords.length - 1]!] };
-      } else {
-        current = { color: c, coords: [] };
-      }
+    const key = keyFor(p);
+    if (current?.key !== key) {
+      const last: [number, number] | undefined = current?.coords.at(-1);
+      current = { key, coords: last ? [last] : [] };
+      out.push(current);
     }
-    current.coords.push([p.lat, p.lon]);
+    current!.coords.push([p.lat, p.lon]);
   }
-  if (current && current.coords.length) out.push(current);
   return out;
 }

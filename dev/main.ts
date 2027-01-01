@@ -37,8 +37,8 @@ const config: CardConfig = {
       palette: { ev: "#1d8cf8", ice: "#f6a800", overspeed: "#e63946" },
     },
     markers: {
-      start: { color: "#2a9d8f", icon: "mdi:play" },
-      end: { color: "#e63946", icon: "mdi:flag-checkered" },
+      start: { color: "#2a9d8f" },
+      end: { color: "#e63946" },
       behaviours: {
         enabled: true,
         style: { good: { color: "#2a9d8f", radius: 5 }, bad: { color: "#e63946", radius: 6 } },

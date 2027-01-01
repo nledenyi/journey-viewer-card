@@ -3,7 +3,7 @@ import { property, query, state } from "lit/decorators.js";
 import type { ActionConfig, HomeAssistant, LovelaceCard } from "custom-card-helpers";
 import { hasAction } from "custom-card-helpers";
 import leafletCss from "leaflet/dist/leaflet.css?inline";
-import type { CardConfig, RoutePoint, StatsRow, Trip } from "./types.js";
+import type { CardConfig, RoutePoint, SourceConfig, StatsRow, Trip } from "./types.js";
 import { TripMap } from "./map.js";
 import { tileUrlError, type TilesHass } from "./map-tiles.js";
 import {
@@ -16,7 +16,13 @@ import {
   type FormatContext,
 } from "./format.js";
 import { getByPath } from "./lookup.js";
-import { sortTrips, normalizeFromHass } from "./data.js";
+import {
+  normalizeFromHass,
+  previousTrip,
+  sortTrips,
+  tripKey,
+} from "./data.js";
+import { lineColor } from "./palette.js";
 import { actionHandler } from "./action-handler-directive.js";
 import {
   barPct,
@@ -38,6 +44,15 @@ const STATS_ROW_HEIGHT_PX = 50;
 const STATS_GRID_DEFAULT_COLS = 4;
 const DEFAULT_MAP_HEIGHT_PX = MAP_DEFAULTS.height;
 
+/** hass.entities (HA 2023.4+) is missing from custom-card-helpers. */
+function entityRegistry(
+  hass: HomeAssistant,
+): Record<string, { device_id?: string } | undefined> | undefined {
+  return (hass as unknown as { entities?: Record<string, { device_id?: string }> }).entities;
+}
+const deviceId = (hass: HomeAssistant, entity: string): string | undefined =>
+  entityRegistry(hass)?.[entity]?.device_id;
+
 /** Watch only what the card shows, not the whole hass tree. */
 function relevantEntitiesChanged(
   oldHass: HomeAssistant | undefined,
@@ -53,9 +68,17 @@ function relevantEntitiesChanged(
   }
   for (const id of entityIds) {
     if (oldHass.states[id] !== newHass.states[id]) return true;
+    // The entity registry can arrive after the states.
+    if (deviceId(oldHass, id) !== deviceId(newHass, id)) return true;
   }
   return false;
 }
+
+/** Wait this long before asking again for a route that could not be loaded.
+ *  Paging to the trip asks at once. */
+const ROUTE_RETRY_MS = 60_000;
+
+const DATA_CONTRACT_URL = "https://github.com/nledenyi/journey-viewer-card#data-contract";
 
 const DEFAULT_LABEL_TPL = "{relative_day} {start_time} ({distance} / {duration})";
 
@@ -98,14 +121,17 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
   /** Memoized stats-row decorations, keyed on (trip, prevTrip) reference pair.
    *  Cleared whenever `trips` changes (refreshTrips() reassigns the array). */
   private rowCache?: { trip: Trip; prevTrip?: Trip; rows: WeakMap<StatsRow, RowComputed> };
-  /** Lazy-loaded route polylines, keyed by trip id. Populated by
-   *  `maybeLoadRoute()` calling the source's `route_service`. Persists across
-   *  trip-array refreshes so navigating back to a previously-viewed trip
-   *  doesn't re-issue the service call. Lifetime is the card instance. */
-  private routeCache = new Map<string, RoutePoint[]>();
-  /** Trip ids whose route fetch is currently in flight; debounces
-   *  duplicate kickoffs from successive `updated()` cycles. */
+  /** The trip the user paged to. Unset while the card shows its default trip,
+   *  so that a new trip can take that place. */
+  private pinned?: string;
+  /** Routes loaded through `route_service`, by trip, with the number of points
+   *  the trip announced then: a trip that grew is loaded again. */
+  private routeCache = new Map<string, { count: number; route: RoutePoint[] }>();
+  /** When loading a trip's route last failed. */
+  private routeFailed = new Map<string, number>();
   private routeFetchInFlight = new Set<string>();
+  /** Bumped when a route arrives or fails, to render again. */
+  @state() private routeVersion = 0;
   /** Source entities already warned about a missing $device_id, so the
    *  warning fires once per source instead of on every `updated()` cycle. */
   private warnedNoDevice = new Set<string>();
@@ -177,6 +203,7 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
     }
     this.config = config;
     this.index = config.default_index ?? 0;
+    this.pinned = undefined;
     this.rowCache = undefined;
   }
 
@@ -211,17 +238,7 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
   /** Re-render only when something we actually care about changed. */
   protected override shouldUpdate(changed: PropertyValues): boolean {
     if (!this.config) return true;
-    // A bare requestUpdate() (no reactive prop changed) means some internal
-    // state wants a re-render - let it through instead of silently eating it.
-    if (changed.size === 0) return true;
-    if (
-      changed.has("config") ||
-      changed.has("index") ||
-      changed.has("trips")
-    ) {
-      return true;
-    }
-    if (changed.has("hass")) {
+    if (changed.size === 1 && changed.has("hass")) {
       if (calendarDay(new Date(), this.fmt) !== this.renderedDay) return true;
       const oldHass = changed.get("hass") as HomeAssistant | undefined;
       const entityIds = (this.config.sources ?? [])
@@ -229,7 +246,7 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
         .filter((e): e is string => !!e);
       return relevantEntitiesChanged(oldHass, this.hass, entityIds);
     }
-    return false;
+    return true;
   }
 
   protected override willUpdate(changed: PropertyValues): void {
@@ -265,35 +282,41 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
     // double-bail strategy is more reliable than scheduling rAFs from
     // firstUpdated, which races with Lit's internal property batch updates
     // inside HA's grid sections layout.
+    this.showOnMap();
+  }
+
+  private showOnMap(): void {
     this.ensureMap();
     const trip = this.currentTrip;
-    if (this.tripMap && trip) {
-      this.tripMap.render(this.resolveTrip(trip));
-      // Lazy-load the route polyline if the trip arrived without it (HA
-      // ships only metadata in attributes; the full polyline lives in the
-      // integration's cache and is fetched on demand via route_service).
-      this.maybeLoadRoute(trip);
-    }
+    if (!this.tripMap || !trip) return;
+    this.tripMap.render(this.resolveTrip(trip), this.sourceOf(trip)?.color);
+    // Lazy-load the route polyline if the trip arrived without it (HA
+    // ships only metadata in attributes; the full polyline lives in the
+    // integration's cache and is fetched on demand via route_service).
+    this.maybeLoadRoute(trip);
   }
 
-  /** Cache key for a trip's lazy-loaded route. Includes the source entity so
-   *  two sources whose integrations use overlapping trip-id spaces can't
-   *  serve each other's polylines. */
-  private routeKey(trip: Trip): string {
-    return `${trip.source_entity ?? ""}|${trip.id}`;
-  }
-
-  /** Return ``trip`` with ``route`` filled from the lazy-load cache.
-   *  If the trip already has a route (fixture mode) it's returned as-is.
-   *  If the cache hasn't loaded yet, route is left empty so the map
-   *  renders endpoints only - the next `updated()` after fetch
-   *  completion replaces it with the full polyline.
-   */
+  /** Return ``trip`` with ``route`` filled from the lazy-load cache. Until the
+   *  route is there the map shows the endpoints only. */
   private resolveTrip(trip: Trip): Trip {
     if (trip.route?.length) return trip;
-    const cached = this.routeCache.get(this.routeKey(trip));
-    if (cached) return { ...trip, route: cached };
-    return trip;
+    const cached = this.routeCache.get(tripKey(trip));
+    return cached ? { ...trip, route: cached.route } : trip;
+  }
+
+  /** The configured source a trip came from. */
+  private sourceOf(trip: Trip): SourceConfig | undefined {
+    return this.config?.sources?.find((s) => s.entity === trip.source_entity);
+  }
+
+  private routeDone(key: string, loaded?: { count: number; route: RoutePoint[] }): void {
+    if (loaded) {
+      this.routeCache.set(key, loaded);
+      this.routeFailed.delete(key);
+    } else {
+      this.routeFailed.set(key, Date.now());
+    }
+    this.routeVersion += 1;
   }
 
   /** Kick off a route fetch for ``trip`` if not already cached / in-flight.
@@ -303,21 +326,14 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
    *  can be resolved.
    */
   private maybeLoadRoute(trip: Trip): void {
-    if (trip.route?.length) return;
-    if (!trip.route_point_count) return;
-    const key = this.routeKey(trip);
-    if (!trip.id || this.routeCache.has(key)) return;
+    const count = trip.route_point_count;
+    if (trip.route?.length || !count || !trip.id || !this.hass) return;
+    const key = tripKey(trip);
+    if (this.routeCache.get(key)?.count === count) return;
     if (this.routeFetchInFlight.has(key)) return;
-    if (!this.hass || !this.config) return;
+    if (Date.now() - (this.routeFailed.get(key) ?? 0) < ROUTE_RETRY_MS) return;
 
-    // Resolve which source produced this trip. Prefer entity_id (stamped by
-    // normalizeFromHass) over name matching: the sensor's `source` label is
-    // case-sensitive and frequently differs from the user's friendly
-    // `name`, which used to silently disable lazy-loading.
-    const sources = this.config.sources ?? [];
-    const source =
-      sources.find((s) => s.entity && s.entity === trip.source_entity) ??
-      sources.find((s) => (s.name ?? null) === trip.source);
+    const source = this.sourceOf(trip);
     if (!source?.entity) return;
     // Explicit undefined check (not ??): the docstring promises that "" AND
     // null both disable lazy-load; ?? would map null back to the default.
@@ -340,13 +356,9 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
     const needsDevice = Object.values(payloadTemplate).some(
       (v) => typeof v === "string" && v.includes("$device_id"),
     );
-    // hass.entities is a Record<entity_id, EntityRegistryDisplayEntry> in
-    // HA 2023.4+ but isn't typed in custom-card-helpers yet.
-    const entityReg = (this.hass as unknown as {
-      entities?: Record<string, { device_id?: string }>;
-    }).entities?.[source.entity];
-    const deviceId = entityReg?.device_id;
-    if (needsDevice && !deviceId) {
+    const device = deviceId(this.hass, source.entity);
+    if (needsDevice && !device) {
+      if (!entityRegistry(this.hass)) return; // Not loaded yet.
       if (!this.warnedNoDevice.has(source.entity)) {
         this.warnedNoDevice.add(source.entity);
         console.warn(
@@ -356,6 +368,7 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
             `$device_id (e.g. {activity_id: "$trip_id"}).`,
         );
       }
+      this.routeDone(key);
       return;
     }
     const data: Record<string, unknown> = {};
@@ -369,7 +382,7 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
       } else if (typeof v === "string") {
         data[k] = v
           .replace("$trip_id", String(trip.id))
-          .replace("$device_id", deviceId ?? "");
+          .replace("$device_id", device ?? "");
       } else {
         data[k] = v;
       }
@@ -392,36 +405,43 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
 
     callService(domain, service, data, undefined, false, true)
       .then((resp) => {
-        const route = resp?.response?.route ?? [];
-        this.routeCache.set(key, route);
-        // Re-render the map directly. shouldUpdate() gates Lit's update
-        // cycle on observable property changes; routeCache is internal,
-        // so requestUpdate() alone gets filtered out and the polyline
-        // never appears. Only render if this trip is still the visible
-        // one (user may have paginated away mid-fetch).
-        if (this.tripMap && this.currentTrip?.id === trip.id) {
-          this.tripMap.render(this.resolveTrip(trip));
-        }
+        const route = resp?.response?.route;
+        // The trip announced points, so an empty answer is a failure too:
+        // ha_toyota gives one when the trip is not in its cache yet.
+        if (!Array.isArray(route) || !route.length) throw new Error("no route in the answer");
+        this.routeDone(key, { count, route });
       })
       .catch((err: unknown) => {
-        // Network glitch / service unavailable / invalid trip id.
-        // Don't throw - leave the trip routeless, log once for debugging.
-        // Next navigation back to this trip will retry.
         console.warn(
           `journey-viewer-card: ${serviceName} failed for trip ${trip.id}`,
           err,
         );
+        this.routeDone(key);
       })
       .finally(() => {
         this.routeFetchInFlight.delete(key);
       });
   }
 
+  /** default_index, limited to the trips there are. */
+  private get defaultIndex(): number {
+    return Math.min(this.config?.default_index ?? 0, this.trips.length - 1);
+  }
+
   private refreshTrips(): void {
     if (!this.config) return;
     const fromEntity = normalizeFromHass(this.hass, this.config.sources ?? []);
     this.trips = sortTrips(fromEntity, this.config.order ?? "newest_first");
-    this.index = Math.max(0, Math.min(this.index, this.trips.length - 1));
+    // While there are none, remember where we were for when they come back.
+    if (this.trips.length) {
+      const at = this.trips.findIndex((t) => tripKey(t) === this.pinned);
+      this.index =
+        this.pinned == null
+          ? this.defaultIndex
+          : at >= 0
+            ? at
+            : Math.min(this.index, this.trips.length - 1);
+    }
     // Trip array reassigned -> bust per-row decoration cache.
     this.rowCache = undefined;
   }
@@ -460,12 +480,7 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
       // (rapid edit-mode toggle, card deleted). Building a TripMap now would
       // leak it - disconnectedCallback already ran and won't run again.
       if (!this.isConnected) return;
-      this.ensureMap();
-      const trip = this.currentTrip;
-      if (this.tripMap && trip) {
-        this.tripMap.render(this.resolveTrip(trip));
-        this.maybeLoadRoute(trip);
-      }
+      this.showOnMap();
     });
   }
 
@@ -478,22 +493,24 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
   private prev = (ev?: Event): void => {
     ev?.stopPropagation();
     const wrap = this.config?.pagination?.wrap ?? PAGINATION_DEFAULTS.wrap;
-    if (this.index > 0) {
-      this.index -= 1;
-    } else if (wrap) {
-      this.index = this.trips.length - 1;
-    }
+    if (this.index > 0) this.show(this.index - 1);
+    else if (wrap) this.show(this.trips.length - 1);
   };
 
   private next = (ev?: Event): void => {
     ev?.stopPropagation();
     const wrap = this.config?.pagination?.wrap ?? PAGINATION_DEFAULTS.wrap;
-    if (this.index < this.trips.length - 1) {
-      this.index += 1;
-    } else if (wrap) {
-      this.index = 0;
-    }
+    if (this.index < this.trips.length - 1) this.show(this.index + 1);
+    else if (wrap) this.show(0);
   };
+
+  private show(index: number): void {
+    const trip = this.trips[index];
+    if (!trip) return; // Arrow key on an empty list.
+    this.index = index;
+    this.pinned = index === this.defaultIndex ? undefined : tripKey(trip);
+    this.routeFailed.delete(tripKey(trip)); // Ask again.
+  }
 
   /** HA's action handler listens on ha-card for these. Stop the ones from the
    *  pager, or paging would also run the tap action. Arrow keys must pass, the
@@ -568,19 +585,9 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
   // ─── Render ────────────────────────────────────────────────────────────
 
   protected override render() {
-    if (!this.trips.length) {
-      // Distinguish "entity doesn't exist" (typo, renamed sensor) from a
-      // legitimately empty trip list - a silent empty state gives the user
-      // zero diagnostic signal when the entity id is wrong.
-      const missing = this.missingEntities();
-      if (missing.length) {
-        return html`<ha-card>
-          <hui-warning>Entity not found: ${missing.join(", ")}</hui-warning>
-        </ha-card>`;
-      }
-      return this.renderEmpty();
-    }
+    if (!this.trips.length) return this.renderEmpty();
     const trip = this.currentTrip!;
+    const icon = this.sourceOf(trip)?.icon;
     const hasHold = hasAction(this.config?.hold_action);
     const hasDoubleClick = hasAction(this.config?.double_tap_action);
     const actionable = hasAction(this.tapAction) || hasHold || hasDoubleClick;
@@ -589,10 +596,9 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
       .actionHandler=${actionHandler({ hasHold, hasDoubleClick, disabled: !actionable })}
       @action=${this.handleAction}
     >
-      ${this.config?.title
-        ? html`<div class="tv-title">${this.config.title}</div>`
-        : nothing}
+      ${this.renderTitle()}
       <div class="tv-header">
+        ${icon ? html`<ha-icon class="tv-source-icon" icon=${icon}></ha-icon>` : nothing}
         <div class="tv-label">${renderLabel(this.config?.label?.template ?? DEFAULT_LABEL_TPL, trip, this.fmt)}</div>
         ${this.renderPager()}
       </div>
@@ -606,42 +612,41 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
         style=${`height: ${this.config?.map?.height ?? DEFAULT_MAP_HEIGHT_PX}px;`}
       >
         <div class="tv-map"></div>
-        ${this.renderLegend()}
+        ${this.renderLegend(trip)}
+        ${this.routeFailed.has(tripKey(trip))
+          ? html`<div class="tv-note">Route unavailable</div>`
+          : nothing}
       </div>
       ${this.renderStats(trip)}
     </ha-card>`;
   }
 
-  /** Tiny corner overlay explaining polyline colour semantics.
-   *  Each dot's `background` is emitted as a CSS expression that itself
-   *  resolves the precedence chain at paint time (yamlVal | var(...) |
-   *  fallback). This means the legend stays in sync with the actual
-   *  polyline even when a CSS custom property changes at runtime — no Lit
-   *  re-render needed. */
-  private renderLegend() {
-    const cfg = this.config?.map?.polyline;
-    const colorBy = cfg?.color_by ?? "solid";
-    if (colorBy === "solid") return nothing;
-    const yamlPal = cfg?.palette ?? {};
-    const css = (key: string, fallback: string): string => {
-      const yaml = yamlPal[key];
-      // YAML wins explicitly, otherwise fall through to the var() with the
-      // hardcoded default as last-resort fallback.
-      if (yaml) return yaml;
-      return `var(--journey-viewer-polyline-${key}, ${fallback})`;
-    };
-    const items: Array<{ color: string; label: string }> = [];
+  private renderTitle() {
+    return this.config?.title
+      ? html`<div class="tv-title">${this.config.title}</div>`
+      : nothing;
+  }
+
+  /** Tiny corner overlay explaining the line colours. */
+  private renderLegend(trip: Trip) {
+    const polyline = this.config?.map?.polyline;
+    const colorBy = polyline?.color_by ?? "solid";
+    let labels: Array<[key: string, label: string]>;
     if (colorBy === "ev") {
-      items.push({ color: css("ev", "#1d8cf8"), label: "EV" });
-      items.push({ color: css("ice", "#f6a800"), label: "ICE" });
+      labels = [["ev", "EV"], ["ice", "ICE"]];
     } else if (colorBy === "overspeed") {
-      items.push({ color: css("overspeed", "#e63946"), label: "Overspeed" });
-      items.push({ color: css("solid", "#e63946"), label: "Normal" });
+      labels = [["overspeed", "Overspeed"], ["solid", "Normal"]];
     } else if (colorBy === "highway") {
-      items.push({ color: css("highway", "#7b2cbf"), label: "Highway" });
-      items.push({ color: css("solid", "#e63946"), label: "City" });
+      labels = [["highway", "Highway"], ["solid", "City"]];
+    } else if (colorBy === "mode") {
+      const route = this.resolveTrip(trip).route;
+      const modes = new Set(Array.isArray(route) ? route.map((p) => p?.mode ?? 0) : []);
+      labels = [...modes].sort().map((m) => [`mode_${m}`, `Mode ${m}`]);
+    } else {
+      return nothing;
     }
-    if (!items.length) return nothing;
+    if (!labels.length) return nothing;
+    const items = labels.map(([key, label]) => ({ color: lineColor(key, polyline), label }));
     return html`<div class="tv-legend">
       ${items.map(
         (it) => html`<div class="tv-legend-item">
@@ -652,30 +657,42 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
     </div>`;
   }
 
-  /** Configured entity ids that don't exist in hass.states. */
-  private missingEntities(): string[] {
-    if (!this.hass) return [];
-    return (this.config?.sources ?? [])
-      .map((s) => s.entity)
-      .filter((e): e is string => !!e)
-      .filter((e) => !this.hass!.states[e]);
-  }
-
   private renderEmpty() {
+    const states = this.hass?.states;
+    const entities = (this.config?.sources ?? [])
+      .map((s) => s.entity)
+      .filter((e): e is string => !!e);
+    // A wrong entity id must not look like an empty trip list.
+    const missing = states ? entities.filter((e) => !states[e]) : [];
+    if (missing.length) {
+      return html`<ha-card>
+        ${this.renderTitle()}
+        <hui-warning>Entity not found: ${missing.join(", ")}</hui-warning>
+      </ha-card>`;
+    }
     const e = this.config?.empty_state ?? {};
-    // "No trips" on a card whose source has no entity yet sends the user
-    // hunting for a data problem when the real fix is one editor field.
-    const unconfigured = !(this.config?.sources ?? []).some((s) => s.entity);
-    const title = e.title ?? (unconfigured ? "No source configured" : "No trips");
-    const body =
-      e.body ??
-      (unconfigured
-        ? "Pick a source entity in the card editor to get started."
-        : "No trip data available.");
+    let title = e.title ?? "No trips";
+    let body: unknown = e.body ?? "No trip data available.";
+    // Nor must a sensor of another kind, such as a single Strava activity.
+    const unsuitable = entities.find(
+      (id) =>
+        states?.[id] &&
+        !["unavailable", "unknown"].includes(states[id].state) &&
+        !Array.isArray(states[id].attributes.trips),
+    );
+    if (!entities.length) {
+      title = e.title ?? "No source configured";
+      body = e.body ?? "Pick a source entity in the card editor to get started.";
+    } else if (unsuitable) {
+      title = "No trip list";
+      body = html`${unsuitable} has no <code>trips</code> attribute. See
+        <a href=${DATA_CONTRACT_URL} target="_blank" rel="noreferrer">what the card needs</a>.`;
+    }
     // "" explicitly suppresses the icon (YAML-only escape hatch — the GUI
     // editor strips empty strings); unset falls back to the default.
     const icon = e.icon === "" ? undefined : (e.icon ?? "mdi:map-marker-off");
     return html`<ha-card>
+      ${this.renderTitle()}
       <div class="tv-empty">
         ${icon ? html`<ha-icon icon=${icon}></ha-icon>` : nothing}
         <div class="tv-empty-title">${title}</div>
@@ -738,11 +755,7 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
     if (grid.tile_bg_color) {
       styleParts.push(`--jv-tile-bg-color: ${grid.tile_bg_color}`);
     }
-    // Trend decorator needs the previous trip - in newest_first order that's
-    // the trip at index+1. (oldest_first → trips[index-1].)
-    const order = this.config?.order ?? "newest_first";
-    const prevIdx = order === "newest_first" ? this.index + 1 : this.index - 1;
-    const prevTrip = this.trips[prevIdx];
+    const prevTrip = previousTrip(this.trips, this.index, this.config?.order ?? "newest_first");
 
     // (Re-)build the per-trip cache when the (trip, prevTrip) pair changes.
     if (
@@ -753,8 +766,10 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
       this.rowCache = { trip, prevTrip, rows: new WeakMap() };
     }
 
-    return html`<div class="tv-stats" style=${styleParts.join("; ")}>
-      ${grid.rows.map((row) => this.renderStatTile(row, trip, prevTrip))}
+    return html`<div class="tv-stats-wrap">
+      <div class="tv-stats" style=${styleParts.join("; ")}>
+        ${grid.rows.map((row) => this.renderStatTile(row, trip, prevTrip))}
+      </div>
     </div>`;
   }
 
@@ -899,29 +914,35 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
       style=${tileStyles.join("; ")}
     >
       <div class="tv-tile-label">
-        ${c.effectiveIcon
-          ? row.trend?.position === "replace_icon" && c.trendInfo
-            ? this.renderTrendIcon(c.trendInfo, row.trend.show_delta ?? false)
-            : html`<ha-icon icon=${c.effectiveIcon}></ha-icon>`
-          : nothing}
+        ${c.trendInfo && row.trend?.position === "replace_icon"
+          ? this.renderTrendIcon(c.trendInfo, row)
+          : c.effectiveIcon
+            ? html`<ha-icon icon=${c.effectiveIcon}></ha-icon>`
+            : nothing}
         ${row.label}
       </div>
       <div class="tv-tile-value">
         ${c.trendInfo && row.trend?.position === "before_value"
-          ? this.renderTrend(c.trendInfo, row.trend.show_delta ?? false, row)
+          ? this.renderTrend(c.trendInfo, row)
           : nothing}
         ${c.formatted}
         ${c.trendInfo &&
         (row.trend?.position === "after_value" || row.trend?.position == null)
-          ? this.renderTrend(c.trendInfo, row.trend?.show_delta ?? false, row)
+          ? this.renderTrend(c.trendInfo, row)
           : nothing}
       </div>
     </div>`;
   }
 
-  private renderTrend(info: TrendInfo, showDelta: boolean, row: StatsRow) {
+  private renderTrend(info: TrendInfo, row: StatsRow) {
     const arrow = info.direction === "up" ? "↑" : info.direction === "down" ? "↓" : "→";
-    const cls = `tv-trend tv-trend-${info.sentiment}`;
+    return html`<span class=${`tv-trend tv-trend-${info.sentiment}`}
+      >${arrow}${this.trendDelta(info, row)}</span
+    >`;
+  }
+
+  /** " 1.20 km", or "" when the delta is switched off or zero. */
+  private trendDelta(info: TrendInfo, row: StatsRow): string {
     // Delta format precedence (most → least specific):
     //   1. trend.format if user set it explicitly
     //   2. row.format if it is a unit preset or a bare percentage: units must
@@ -933,22 +954,21 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
     const fmt = row.trend?.format ?? (suitsDelta(row.format) ? row.format : undefined);
     const decimals =
       row.decimals ?? (fmt ? undefined : Number.isInteger(info.delta) ? 0 : 2);
-    const delta =
-      showDelta && info.direction !== "flat"
-        ? ` ${formatStat(Math.abs(info.delta), fmt, decimals, this.fmt)}`
-        : "";
-    return html`<span class=${cls}>${arrow}${delta}</span>`;
+    return row.trend?.show_delta && info.direction !== "flat"
+      ? ` ${formatStat(Math.abs(info.delta), fmt, decimals, this.fmt)}`
+      : "";
   }
 
-  private renderTrendIcon(info: TrendInfo, _showDelta: boolean) {
+  private renderTrendIcon(info: TrendInfo, row: StatsRow) {
     const icon =
       info.direction === "up"
         ? "mdi:trending-up"
         : info.direction === "down"
           ? "mdi:trending-down"
           : "mdi:trending-neutral";
-    const cls = `tv-trend tv-trend-${info.sentiment}`;
-    return html`<ha-icon class=${cls} icon=${icon}></ha-icon>`;
+    return html`<span class=${`tv-trend tv-trend-${info.sentiment}`}
+      ><ha-icon icon=${icon}></ha-icon>${this.trendDelta(info, row)}</span
+    >`;
   }
 
   static override styles = css`
@@ -1017,6 +1037,8 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
     .tv-title {
       font-weight: 500;
       font-size: 16px;
+      /* Whole pixels: a map at a fractional offset shows seams. */
+      line-height: 24px;
       margin-bottom: 8px;
     }
     .tv-header {
@@ -1029,7 +1051,12 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
       flex: 1;
       font-weight: 500;
       font-size: 14px;
+      line-height: 20px;
       color: var(--primary-text-color);
+    }
+    .tv-source-icon {
+      --mdc-icon-size: 20px;
+      color: var(--secondary-text-color);
     }
     .tv-pager {
       display: flex;
@@ -1113,6 +1140,18 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
       pointer-events: none;
       z-index: 400;
     }
+    .tv-note {
+      position: absolute;
+      left: 8px;
+      bottom: 8px;
+      background: var(--jv-legend-bg);
+      color: var(--primary-text-color);
+      border-radius: var(--jv-radius-sm);
+      padding: 4px 8px;
+      font-size: 11px;
+      pointer-events: none;
+      z-index: 400;
+    }
     .tv-legend-item {
       display: flex;
       align-items: center;
@@ -1125,15 +1164,20 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
       border-radius: 50%;
       display: inline-block;
     }
-    .tv-stats {
-      display: grid;
-      grid-template-columns: repeat(var(--tv-cols, 4), 1fr);
-      gap: 8px;
+    /* The width of the card decides, not of the window: a card in a narrow
+       column of a wide screen needs the small layout too. */
+    .tv-stats-wrap {
+      container-type: inline-size;
       margin-top: 8px;
     }
-    @media (max-width: 600px) {
+    .tv-stats {
+      display: grid;
+      grid-template-columns: repeat(var(--tv-cols, 4), minmax(0, 1fr));
+      gap: 8px;
+    }
+    @container (max-width: 400px) {
       .tv-stats {
-        grid-template-columns: repeat(var(--tv-cols-mobile, 2), 1fr);
+        grid-template-columns: repeat(var(--tv-cols-mobile, 2), minmax(0, 1fr));
       }
     }
     .tv-tile {
@@ -1176,7 +1220,7 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
     .tv-trend-neutral {
       color: var(--secondary-text-color, #888);
     }
-    ha-icon.tv-trend {
+    .tv-tile-label .tv-trend ha-icon {
       --mdc-icon-size: 18px;
     }
     .tv-tile-label {

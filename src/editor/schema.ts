@@ -398,7 +398,7 @@ export const LABELS: Record<string, string> = {
   template: "Label template",
 
   height: "Map height (px)",
-  padding_pct: "Fit padding (%)",
+  padding_pct: "Fit padding (px)",
   gestures: "Gestures",
   tile_provider: "Map style",
   tile_url: "Own tile URL (optional)",
