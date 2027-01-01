@@ -2,7 +2,7 @@
  *
  *  The editor binds these into each section's ha-form data so unset fields
  *  show the value the card actually uses (schema.ts SECTION_DEFAULTS), and
- *  the runtime uses them as its `??` fallbacks — one definition, no drift.
+ *  the runtime uses them as its `??` fallbacks - one definition, no drift.
  *
  *  Not every default is a `??` fallback at runtime: `show_counter` /
  *  `keyboard` use the `!== false` idiom (default true by construction),

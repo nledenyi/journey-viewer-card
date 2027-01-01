@@ -1,7 +1,7 @@
 /** Stat catalogue: human-friendly named metrics that the row picker offers.
  *
  *  Each entry maps to a `key` (and optionally a `ratio_of`) on a Trip. The
- *  picker hides the YAML-key/ratio-of split from the user — they pick "EV
+ *  picker hides the YAML-key/ratio-of split from the user - they pick "EV
  *  ratio" by name and the editor stamps both fields.
  *
  *  __custom__ is the escape hatch: text fields for raw dot-paths.
@@ -12,7 +12,7 @@ export interface StatCatalogueEntry {
   id: string;
   /** Human label shown in the dropdown. */
   label: string;
-  /** Helper text under the dropdown — usually what the metric represents. */
+  /** Helper text under the dropdown - usually what the metric represents. */
   description?: string;
   /** Dot-path into the Trip object. Empty for __custom__. */
   key: string;

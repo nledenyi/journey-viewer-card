@@ -36,11 +36,11 @@ The card is a custom repository for now.
 
 [![Open this card in the Marketplace of your Home Assistant.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=nledenyi&repository=journey-viewer-card&category=plugin)
 
-The Marketplace is part of Home Assistant since 2026.11, where it replaced HACS. Without the button: open the Marketplace, select **Add from link** in the upper-right corner, and enter `https://github.com/nledenyi/journey-viewer-card`. Custom repositories need a connected GitHub account; the Marketplace asks for it. Then install the card and reload the page.
+The Marketplace is part of Home Assistant since 2026.11, where it replaced HACS. Without the button: open the Marketplace, select *Add from link* in the upper-right corner, and enter `https://github.com/nledenyi/journey-viewer-card`. Custom repositories need a connected GitHub account; the Marketplace asks for it. Then install the card and reload the page.
 
-**Home Assistant before 2026.11:** in [HACS](https://hacs.xyz), open the three-dot menu, choose **Custom repositories**, and add the same address with type **Dashboard**.
+On Home Assistant before 2026.11, go to [HACS](https://hacs.xyz), open the three-dot menu, choose *Custom repositories*, and add the same address with type *Dashboard*.
 
-**By hand:** copy `dist/journey-viewer-card.js` to `/config/www/community/journey-viewer-card/`. Then add `/local/community/journey-viewer-card/journey-viewer-card.js` as a JavaScript module under **Settings > Dashboards > three-dot menu > Resources**.
+To install it by hand, copy `dist/journey-viewer-card.js` to `/config/www/community/journey-viewer-card/` and add `/local/community/journey-viewer-card/journey-viewer-card.js` as a JavaScript module under *Settings > Dashboards > three-dot menu > Resources*.
 
 ## Toyota quick start
 
@@ -167,7 +167,7 @@ These never change: `km` is always kilometres, `mi` always miles, `mph` always m
 
 Everything else is a template: `{v}` is the value as it is, `{v:.1f}` has one decimal, `{v:.0%}` is a percentage. Text around it stays, for example `"{v:.0f} bpm"`.
 
-**Coming from 0.2:** rows made with the old editor contain `format: km` or `"{v:.1f} km/h"`. They keep showing kilometres. To get miles there, change them to `distance` and `speed`.
+Rows made with the editor of 0.2 contain `format: km` or `"{v:.1f} km/h"` and keep showing kilometres. To get miles there, change them to `distance` and `speed`.
 
 Values in `thresholds` and `bar.max` are compared with the raw number in the trip, so always metres and km/h.
 
@@ -257,7 +257,7 @@ Everything under `stats` is an open namespace: the stats grid reads any dot-path
 
 ### Route loading
 
-`route` is optional. Home Assistant stores attributes in its database and sends them to every open browser, so long routes do not belong there. Better:
+`route` is optional. Home Assistant stores attributes in its database and sends them to every open browser, so long routes do not belong there. Leave them out and let the card fetch them:
 
 - The sensor lists each trip with `route_point_count`, the number of points there are, and without `route`.
 - When you page to a trip, the card calls the source's `route_service`. It must return `{route: [...]}`. The default is `toyota.get_trip_route`.
@@ -277,7 +277,7 @@ A trip that has `route` in the attribute needs no call. `route_service: ""` swit
 
 ## Theming
 
-The card uses the colours of your theme. The line colours can be set in three places. The first one found wins:
+The card uses the colours of your theme. You can set the line colours in the card, in a theme or with card_mod. The first one found wins:
 
 1. `map.polyline.palette` in the card. With `color_by: solid`, the `color` of the source comes next.
 2. A CSS variable from your theme or card_mod.
@@ -330,15 +330,17 @@ Vite passes `/ha-api` on to your Home Assistant and adds the token on the server
 
 `docs/hero/make.sh` makes the pictures at the top of this page with a throwaway Home Assistant.
 
-### Generating a Strava fixture (optional tool)
+### Exporting your Strava history
 
-`scripts/strava-fixture.py` is a stdlib-only Python script that pulls your full Strava activity history (paginating past the typical "10 most recent" cap of `craibo/ha_strava`) and writes a JSON file matching the [data contract](#data-contract) above. Useful if you want to point a deployed card at your own Strava data via a `template`-style sensor.
+`scripts/strava-fixture.py` downloads your whole Strava history and writes it to a JSON file in the [format above](#data-contract). You can then feed that file to the card through a template sensor. The script needs Python and nothing else.
 
 ```sh
 ./scripts/strava-fixture.py --since 2019-01-01 --detailed --out my-trips.json
 ```
 
-First run prompts for Strava API client_id / client_secret (create at https://www.strava.com/settings/api). Heads-up on the app's **Authorization Callback Domain**: this script needs `localhost`, but the `ha_strava` integration needs `my.home-assistant.io` - Strava only allows one. If you plan to use both, set it to `my.home-assistant.io` for the integration and change it to `localhost` temporarily when (re-)authorizing this script. The script opens a browser for OAuth, then writes the fixture. Tokens cached under `~/.config/strava-fixture.json`. The card itself never sees Strava data unless you wire it via a sensor; the script writes a JSON file you choose what to do with.
+The first time, it asks for the client ID and secret of a Strava API app, which you create at https://www.strava.com/settings/api, and opens a browser to log in. It keeps the tokens in `~/.config/strava-fixture.json`.
+
+Strava allows one Authorization Callback Domain per app. This script needs `localhost` and `ha_strava` needs `my.home-assistant.io`. If you use both, leave it on `my.home-assistant.io` and switch to `localhost` only while you authorize the script.
 
 ### Notes
 

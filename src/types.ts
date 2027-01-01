@@ -264,7 +264,7 @@ export interface CardConfig extends LovelaceCardConfig {
   map?: MapConfig;
   /** Action dispatched on a tap anywhere in the card body (excluding pager
    *  buttons, which keep their own click handlers). Routed through HA's
-   *  standard action handler — supports more-info / toggle / call-service /
+   *  standard action handler - supports more-info / toggle / call-service /
    *  navigate / url / none / fire-dom-event. */
   tap_action?: ActionConfig;
   hold_action?: ActionConfig;

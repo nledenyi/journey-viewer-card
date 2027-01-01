@@ -12,7 +12,7 @@ Usage:
     ./scripts/strava-fixture.py --since 2019-01-01
 
 First run prompts for Strava API client_id / client_secret (create at
-https://www.strava.com/settings/api — takes 30s). Stores tokens in
+https://www.strava.com/settings/api - takes 30s). Stores tokens in
 ~/.config/strava-fixture.json for subsequent runs.
 
 Stdlib only; no pip install required.
@@ -265,7 +265,7 @@ def to_trip(act: dict[str, Any], polyline: str) -> dict[str, Any] | None:
     """Map a Strava activity dict to the journey-viewer-card Trip shape."""
     coords = decode_polyline(polyline)
     if not coords:
-        return None  # no map data — skip (older app entries, treadmill runs)
+        return None  # no map data, skip (older app entries, treadmill runs)
 
     start_ll = act.get("start_latlng") or list(coords[0])
     end_ll = act.get("end_latlng") or list(coords[-1])
@@ -348,7 +348,7 @@ def main() -> int:
             try:
                 detail = fetch_activity_detail(token, act["id"])
                 polyline = (detail.get("map") or {}).get("polyline") or polyline
-                # 100 req/15min — be polite
+                # 100 req/15min - be polite
                 time.sleep(0.2)
             except Exception as err:  # rate limit, network, etc.
                 print(f"    detail fetch failed ({err}); using summary_polyline")

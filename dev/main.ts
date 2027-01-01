@@ -13,7 +13,7 @@ import type { CardConfig, Trip } from "../src/types.js";
 //   3. npm run dev
 //
 // If the env vars are missing the proxy is disabled and you'll see the empty
-// state — the card itself still mounts and re-renders on save (HMR works).
+// state - the card itself still mounts and re-renders on save (HMR works).
 const ENTITY = "sensor.rav4_recent_trips";
 
 const config: CardConfig = {

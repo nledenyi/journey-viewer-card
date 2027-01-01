@@ -195,7 +195,7 @@ export class JourneyViewerCardEditor
         }),
       );
       // Sections reduced to all-defaults leave `map: {}` / `polyline: {}`
-      // husks in the YAML — prune them.
+      // husks in the YAML - prune them.
       if (Object.keys(polyline).length) map.polyline = polyline;
       else delete map.polyline;
       result = { ...cfg, map };
@@ -781,7 +781,7 @@ export class JourneyViewerCardEditor
   }
 
   /** User picked a different entry from the stat catalogue. Stamp key,
-   *  ratio_of, and re-seed label/format/icon/decimals — but only fields the
+   *  ratio_of, and re-seed label/format/icon/decimals - but only fields the
    *  user hasn't customised, i.e. fields still equal to the PREVIOUS entry's
    *  defaults. Otherwise switching Distance → Duration keeps "Distance" +
    *  the km formatter and renders nonsense ("441 m" for a 441 s duration). */
@@ -809,7 +809,7 @@ export class JourneyViewerCardEditor
     else delete stamped.ratio_of;
 
     // A field is "untouched" when empty OR still carrying the previous
-    // entry's default — either way the user hasn't customised it.
+    // entry's default - either way the user hasn't customised it.
     const untouched = (v: unknown, prevDefault: unknown) =>
       v == null || v === "" || v === prevDefault;
     if (untouched(stamped.label, prev.label)) stamped.label = entry.label;

@@ -27,7 +27,7 @@ export interface ActionHandlerOptions {
 class ActionHandlerDirective extends Directive {
   override update(part: AttributePart, [options]: DirectiveParameters<this>) {
     // Used as `.actionHandler=${actionHandler({...})}` (property binding).
-    // Mushroom's pattern: don't gate on PartType — Lit allows directives on
+    // Mushroom's pattern: don't gate on PartType - Lit allows directives on
     // property parts too, and the part still exposes `.element` either way.
     const handler = ensureActionHandlerEl();
     // If HA hasn't upgraded the <action-handler> element yet, bind is

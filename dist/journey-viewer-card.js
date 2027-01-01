@@ -7090,7 +7090,7 @@ class Ta {
    * The zero-size container trap: when Lit first renders us into the DOM,
    * the .tv-map div is laid out asynchronously. If we call L.map(container)
    * during that window, Leaflet captures size 0×0 and bakes that into its
-   * pixel arithmetic — every later fitBounds works off that stale viewport.
+   * pixel arithmetic - every later fitBounds works off that stale viewport.
    * Symptoms: tiles render, polyline doesn't, bounds calculation is wrong.
    *
    * Fix: defer init until the container has a non-zero box, then attach a
@@ -7766,7 +7766,7 @@ class Bt extends Kt {
   /** Sections-view layout hints (HA 2024.7+). `rows: "auto"` lets HA's
    *  grid CSS size the cell to the actual rendered card height. Same
    *  pattern HA's built-in entities-card uses for variable-height content
-   *  — avoids the pixel-arithmetic trap of static heuristics that overflow
+   *  - avoids the pixel-arithmetic trap of static heuristics that overflow
    *  whenever a config edge case pushes the card past the estimate. */
   getGridOptions() {
     return { columns: 12, rows: "auto", min_columns: 6 };

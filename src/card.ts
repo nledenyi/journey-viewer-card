@@ -220,7 +220,7 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
   /** Sections-view layout hints (HA 2024.7+). `rows: "auto"` lets HA's
    *  grid CSS size the cell to the actual rendered card height. Same
    *  pattern HA's built-in entities-card uses for variable-height content
-   *  — avoids the pixel-arithmetic trap of static heuristics that overflow
+   *  - avoids the pixel-arithmetic trap of static heuristics that overflow
    *  whenever a config edge case pushes the card past the estimate. */
   getGridOptions(): {
     rows?: number | "auto";
@@ -558,7 +558,7 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
   /** Forward the resolved interaction up the tree as a `hass-action` event.
    *  HA's standard handler picks it up and routes to more-info / toggle /
    *  perform-action / navigate / url / etc., honouring confirmations and
-   *  haptics — we don't reimplement that machinery here. Default actions
+   *  haptics - we don't reimplement that machinery here. Default actions
    *  follow the HA convention: tap → more-info, hold/double-tap → none.
    *  See https://developers.home-assistant.io/blog/2023/07/07/action-event-custom-cards/ */
   private handleAction = (ev: CustomEvent<{ action?: string }>): void => {
@@ -688,7 +688,7 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
       body = html`${unsuitable} has no <code>trips</code> attribute. See
         <a href=${DATA_CONTRACT_URL} target="_blank" rel="noreferrer">what the card needs</a>.`;
     }
-    // "" explicitly suppresses the icon (YAML-only escape hatch — the GUI
+    // "" explicitly suppresses the icon (YAML-only escape hatch - the GUI
     // editor strips empty strings); unset falls back to the default.
     const icon = e.icon === "" ? undefined : (e.icon ?? "mdi:map-marker-off");
     return html`<ha-card>

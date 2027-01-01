@@ -324,7 +324,7 @@ function payloadEquals(
 }
 
 /** Map a source's stored route-loading config back to a preset id by matching
- *  (route_service, route_service_data) against SOURCE_PRESETS — a payload
+ *  (route_service, route_service_data) against SOURCE_PRESETS - a payload
  *  that deviates from the preset's reports as custom. */
 export function detectSourcePreset(src: {
   route_service?: string | null;
@@ -373,7 +373,7 @@ export const SECTION_DEFAULTS: Record<string, Record<string, unknown>> = {
 };
 
 /** Helper text under specific fields, looked up by schema field name via
- *  ha-form's computeHelper. Kept sparse — only where the field's value
+ *  ha-form's computeHelper. Kept sparse - only where the field's value
  *  grammar isn't guessable from its label. */
 export const HELPERS: Record<string, string> = {
   template: `Tokens: ${LABEL_TOKENS.join(" ")}`,

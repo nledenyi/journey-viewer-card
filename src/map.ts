@@ -13,7 +13,7 @@ export class TripMap {
   private stopTiles?: () => void;
   private resizeObserver?: ResizeObserver;
   /** Deferred setTimeout / rAF callbacks still pending, so destroy() can
-   *  cancel them wholesale — calling into a removed Leaflet instance throws
+   *  cancel them wholesale - calling into a removed Leaflet instance throws
    *  on its unloaded panes (e.g. an editor map.* change tears the map down
    *  between slider ticks, after checkpoints were already scheduled). */
   private pendingTimeouts = new Set<ReturnType<typeof setTimeout>>();
@@ -35,7 +35,7 @@ export class TripMap {
   ) {
     // Observe from day one. If render() is called while the container is
     // zero-sized (hidden conditional card, inactive tab, edit-mode layout
-    // churn), the observer wakes us the moment layout gives it a real box —
+    // churn), the observer wakes us the moment layout gives it a real box - 
     // no rAF polling, no busy-loop while the card stays hidden.
     this.resizeObserver = new ResizeObserver(([entry]) => this.onResize(entry));
     this.resizeObserver.observe(container);
@@ -102,7 +102,7 @@ export class TripMap {
    * The zero-size container trap: when Lit first renders us into the DOM,
    * the .tv-map div is laid out asynchronously. If we call L.map(container)
    * during that window, Leaflet captures size 0×0 and bakes that into its
-   * pixel arithmetic — every later fitBounds works off that stale viewport.
+   * pixel arithmetic - every later fitBounds works off that stale viewport.
    * Symptoms: tiles render, polyline doesn't, bounds calculation is wrong.
    *
    * Fix: defer init until the container has a non-zero box, then attach a
@@ -114,7 +114,7 @@ export class TripMap {
     if (rect.width === 0 || rect.height === 0) return undefined;
 
     // gestures: "locked" (default) → all interaction off. Page scroll passes
-    // through cleanly on mobile. The +/- zoom buttons remain functional —
+    // through cleanly on mobile. The +/- zoom buttons remain functional - 
     // they're a separate UI element bound to map.zoomIn/Out, not gesture-
     // captured. Locked mode is the right default for an embedded dashboard
     // card; users wanting to explore the map should switch to "enabled".
@@ -130,7 +130,7 @@ export class TripMap {
       boxZoom: !locked,
       keyboard: !locked,
     });
-    // Drop Leaflet's "Leaflet" marketing prefix — keep just the map credit.
+    // Drop Leaflet's "Leaflet" marketing prefix - keep just the map credit.
     m.attributionControl.setPrefix(false);
 
     this.stopTiles = addTiles(m, this.cfg, this.hass);
