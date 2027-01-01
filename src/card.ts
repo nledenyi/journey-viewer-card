@@ -59,6 +59,17 @@ interface RowComputed {
   trendInfo?: TrendInfo;
 }
 
+/** Cards on the page that react to the arrow keys. */
+const keyboardCards = new Set<JourneyViewerCard>();
+
+/** Elements that use the arrow keys themselves, or cover the dashboard. */
+const ARROW_KEY_OWNERS =
+  "input, textarea, select, dialog, [contenteditable], [aria-modal=true], " +
+  ["dialog", "alertdialog", "slider", "spinbutton", "tab", "menu", "menuitem",
+   "listbox", "option", "combobox", "radio", "grid", "tree"]
+    .map((r) => `[role=${r}]`)
+    .join(", ");
+
 export class JourneyViewerCard extends LitElement implements LovelaceCard {
   @property({ attribute: false }) public hass?: HomeAssistant;
   @state() private config?: CardConfig;
@@ -81,7 +92,8 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
   /** Source entities already warned about a missing $device_id, so the
    *  warning fires once per source instead of on every `updated()` cycle. */
   private warnedNoDevice = new Set<string>();
-  private keyboardListenerActive = false;
+  /** Where the mouse went down on the map, to tell a click from a drag. */
+  private mapDown?: { x: number; y: number };
 
   // ─── Lovelace lifecycle ────────────────────────────────────────────────
 
@@ -216,17 +228,13 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
    *  from connectedCallback (re-attach after Lovelace edit-mode toggle).
    *  Idempotent: safe to call repeatedly. */
   private syncKeyboardListener(): void {
-    // Default ON (README documents keyboard: true as the default) - same
-    // `!== false` idiom as show_counter. `!!` here meant a config without a
-    // `pagination:` block (e.g. anything the GUI editor produces) silently
-    // lost keyboard pagination.
-    const wanted = this.config?.pagination?.keyboard !== false;
-    if (wanted && !this.keyboardListenerActive) {
+    // Default on, so `!== false` rather than `!!`.
+    if (this.isConnected && this.config?.pagination?.keyboard !== false) {
+      keyboardCards.add(this);
       document.addEventListener("keydown", this.handleKey);
-      this.keyboardListenerActive = true;
-    } else if (!wanted && this.keyboardListenerActive) {
+    } else {
+      keyboardCards.delete(this);
       document.removeEventListener("keydown", this.handleKey);
-      this.keyboardListenerActive = false;
     }
   }
 
@@ -417,8 +425,7 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
     super.disconnectedCallback();
     this.tripMap?.destroy();
     this.tripMap = undefined;
-    document.removeEventListener("keydown", this.handleKey);
-    this.keyboardListenerActive = false;
+    this.syncKeyboardListener();
   }
 
   override connectedCallback(): void {
@@ -468,55 +475,63 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
     }
   };
 
-  /** Block pointer events on the pager from reaching action-handler.
-   *  Without this, tapping `‹` / `›` would also fire the card's tap_action
-   *  (more-info / navigate / etc.) — surprising and annoying. */
-  private swallowPointer = (ev: Event): void => {
+  /** HA's action handler listens on ha-card for these. Stop the ones from the
+   *  pager, or paging would also run the tap action. Arrow keys must pass, the
+   *  document listener needs them. */
+  private stopAction = (ev: Event): void => {
+    if (ev instanceof KeyboardEvent && !["Enter", " "].includes(ev.key)) return;
     ev.stopPropagation();
   };
 
-  private handleKey = (ev: KeyboardEvent): void => {
-    // Don't hijack arrow keys while the user is typing somewhere else on
-    // the page (search box, another card's editor, any form field).
-    const target = ev.composedPath()[0];
-    if (
-      target instanceof HTMLElement &&
-      (target.tagName === "INPUT" ||
-        target.tagName === "TEXTAREA" ||
-        target.tagName === "SELECT" ||
-        target.isContentEditable)
-    ) {
-      return;
+  /** Same for the map: its own controls, the end of a mouse drag, and all of
+   *  it when gestures are enabled. */
+  private guardMap = (ev: Event): void => {
+    let dragged = false;
+    if (ev instanceof MouseEvent) {
+      const { clientX: x, clientY: y } = ev;
+      if (ev.type === "mousedown") this.mapDown = { x, y };
+      else if (this.mapDown)
+        dragged = Math.hypot(x - this.mapDown.x, y - this.mapDown.y) > 10;
     }
+    const onControl = ev
+      .composedPath()
+      .some((n) => n instanceof Element && n.classList.contains("leaflet-control"));
+    if (onControl || dragged || this.config?.map?.gestures === "enabled")
+      this.stopAction(ev);
+  };
+
+  private handleKey = (ev: KeyboardEvent): void => {
+    if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+    if (ev.defaultPrevented || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+    const path = ev.composedPath();
+    if (path.some((n) => n instanceof Element && n.matches(ARROW_KEY_OWNERS))) return;
+    // With several cards on the page only the focused or hovered one reacts.
+    const cards = [...keyboardCards];
+    const target =
+      cards.find((c) => path.includes(c)) ??
+      cards.find((c) => c.matches(":hover")) ??
+      (cards.length === 1 ? cards[0] : undefined);
+    if (target !== this) return;
     if (ev.key === "ArrowLeft") this.prev();
-    if (ev.key === "ArrowRight") this.next();
+    else this.next();
   };
 
   // ─── Actions (tap / hold / double-tap) ─────────────────────────────────
 
   /** Forward the resolved interaction up the tree as a `hass-action` event.
    *  HA's standard handler picks it up and routes to more-info / toggle /
-   *  call-service / navigate / url / etc., honouring confirmations and
+   *  perform-action / navigate / url / etc., honouring confirmations and
    *  haptics — we don't reimplement that machinery here. Default actions
    *  follow the HA convention: tap → more-info, hold/double-tap → none.
    *  See https://developers.home-assistant.io/blog/2023/07/07/action-event-custom-cards/ */
   private handleAction = (ev: CustomEvent<{ action?: string }>): void => {
     if (!this.hass || !this.config || !ev.detail?.action) return;
     const action = ev.detail.action;
-    const cfg = this.config;
-    // Use a synthetic config so `tap_action` defaults to more-info on the
-    // first configured source's entity (when one is set), giving a sane
-    // out-of-the-box click behaviour without any user config.
-    const fallbackEntity = cfg.sources?.[0]?.entity;
     const synthetic = {
-      ...cfg,
-      entity: fallbackEntity,
-      tap_action:
-        cfg.tap_action ??
-        ({ action: "more-info" } as ActionConfig),
-      hold_action: cfg.hold_action ?? ({ action: "none" } as ActionConfig),
-      double_tap_action:
-        cfg.double_tap_action ?? ({ action: "none" } as ActionConfig),
+      ...this.config,
+      // More-info opens the sensor the trip on screen came from.
+      entity: this.currentTrip?.source_entity,
+      tap_action: this.tapAction,
     };
     const event = new Event("hass-action", { bubbles: true, composed: true });
     (event as Event & { detail?: unknown }).detail = {
@@ -526,20 +541,8 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
     this.dispatchEvent(event);
   };
 
-  /** True if any action is configured (or tap defaults to more-info because
-   *  we have an entity to open). Used to decide whether to wire actionHandler. */
-  private hasAnyAction(): boolean {
-    const cfg = this.config;
-    if (!cfg) return false;
-    if (
-      hasAction(cfg.tap_action) ||
-      hasAction(cfg.hold_action) ||
-      hasAction(cfg.double_tap_action)
-    ) {
-      return true;
-    }
-    // Default tap → more-info only if there's an entity to open.
-    return !!cfg.sources?.[0]?.entity;
+  private get tapAction(): ActionConfig {
+    return this.config?.tap_action ?? { action: "more-info" };
   }
 
   // ─── Render ────────────────────────────────────────────────────────────
@@ -558,20 +561,13 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
       return this.renderEmpty();
     }
     const trip = this.currentTrip!;
-    const cfg = this.config;
-    const actionable = this.hasAnyAction();
-    // actionHandler binds pointer events on the ha-card. We only attach
-    // when an action is actually configured (or defaultable), to keep the
-    // card non-interactive when the user hasn't opted in.
+    const hasHold = hasAction(this.config?.hold_action);
+    const hasDoubleClick = hasAction(this.config?.double_tap_action);
+    const actionable = hasAction(this.tapAction) || hasHold || hasDoubleClick;
     return html`<ha-card
       class=${actionable ? "tv-actionable" : ""}
-      .actionHandler=${actionable
-        ? actionHandler({
-            hasHold: hasAction(cfg?.hold_action),
-            hasDoubleClick: hasAction(cfg?.double_tap_action),
-          })
-        : undefined}
-      @action=${actionable ? this.handleAction : undefined}
+      .actionHandler=${actionHandler({ hasHold, hasDoubleClick, disabled: !actionable })}
+      @action=${this.handleAction}
     >
       ${this.config?.title
         ? html`<div class="tv-title">${this.config.title}</div>`
@@ -582,6 +578,11 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
       </div>
       <div
         class="tv-map-wrap"
+        @mousedown=${this.guardMap}
+        @touchstart=${this.guardMap}
+        @touchend=${this.guardMap}
+        @keydown=${this.guardMap}
+        @click=${this.guardMap}
         style=${`height: ${this.config?.map?.height ?? DEFAULT_MAP_HEIGHT_PX}px;`}
       >
         <div class="tv-map"></div>
@@ -672,8 +673,11 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
     const atLast = !wrap && this.index === this.trips.length - 1;
     return html`<div
       class="tv-pager"
-      @pointerdown=${this.swallowPointer}
-      @click=${this.swallowPointer}
+      @mousedown=${this.stopAction}
+      @touchstart=${this.stopAction}
+      @touchend=${this.stopAction}
+      @keydown=${this.stopAction}
+      @click=${this.stopAction}
     >
       <button
         class="tv-btn"

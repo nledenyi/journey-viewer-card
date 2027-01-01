@@ -17,14 +17,6 @@ interface ActionHandler extends HTMLElement {
   holdTime: number;
   bind(element: Element, options?: ActionHandlerOptions): void;
 }
-interface ActionHandlerElement extends HTMLElement {
-  actionHandler?: {
-    options: ActionHandlerOptions;
-    start?: (ev: Event) => void;
-    end?: (ev: Event) => void;
-    handleEnter?: (ev: KeyboardEvent) => void;
-  };
-}
 
 export interface ActionHandlerOptions {
   hasHold?: boolean;
@@ -65,20 +57,6 @@ function ensureActionHandlerEl(): ActionHandler {
   return el;
 }
 
-export const actionHandler = directive(
-  class extends ActionHandlerDirective {
-    override update(
-      part: AttributePart,
-      params: [ActionHandlerOptions?],
-    ) {
-      const [options] = params;
-      const el = part.element as ActionHandlerElement;
-      el.actionHandler = el.actionHandler ?? { options: {} };
-      el.actionHandler.options = options ?? {};
-      // Lit's typed Directive plumbing wants Parameters<this["render"]> here;
-      // the inner class's render and the base's render are equivalent at
-      // runtime, so the cast is a noop in practice.
-      return super.update(part, params as Parameters<this["render"]>);
-    }
-  },
-);
+// Do not write element.actionHandler here: HA's bind() owns that property and
+// returns early, without adding listeners, when its options equal the new ones.
+export const actionHandler = directive(ActionHandlerDirective);
