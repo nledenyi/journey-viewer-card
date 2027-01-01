@@ -1,35 +1,41 @@
 name: Validate
 
+# No schedule here: GitHub disables a workflow with a schedule after 60 quiet
+# days, and that would switch off the push and pull request checks too. The
+# weekly run is in weekly.yml.
 on:
   push:
   pull_request:
-  schedule:
-    - cron: "0 4 * * 1"
   workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
   hacs:
     name: HACS validation
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: hacs/action@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hacs/action@d556e736723344f83838d08488c983a15381059a # 22.5.0
         with:
           category: plugin
 
   build:
-    name: Build + typecheck
+    name: Test + build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx tsc --noEmit
+      - run: npm run typecheck
+      - run: npm test
       - run: npm run build
-      # The committed dist/ is what HACS installs from the repo - fail if it
+      # The committed dist/ is what users install from the repo - fail if it
       # drifted from the sources.
       - name: Verify committed bundle matches sources
         run: git diff --exit-code -- dist/journey-viewer-card.js
