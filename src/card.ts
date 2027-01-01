@@ -1231,6 +1231,10 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
       align-items: center;
       gap: 4px;
     }
+    /* Arrow, difference and label do not fit side by side in a narrow tile. */
+    .tv-tile-label:has(.tv-trend) {
+      flex-wrap: wrap;
+    }
     .tv-tile-label ha-icon {
       --mdc-icon-size: 14px;
     }
