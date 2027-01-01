@@ -6,7 +6,15 @@ import leafletCss from "leaflet/dist/leaflet.css?inline";
 import type { CardConfig, RoutePoint, StatsRow, Trip } from "./types.js";
 import { TripMap } from "./map.js";
 import { tileUrlError, type TilesHass } from "./map-tiles.js";
-import { formatStat, renderLabel, validateLabelTemplate } from "./format.js";
+import {
+  calendarDay,
+  formatContext,
+  formatStat,
+  renderLabel,
+  suitsDelta,
+  validateLabelTemplate,
+  type FormatContext,
+} from "./format.js";
 import { getByPath } from "./lookup.js";
 import { sortTrips, normalizeFromHass } from "./data.js";
 import { actionHandler } from "./action-handler-directive.js";
@@ -30,7 +38,7 @@ const STATS_ROW_HEIGHT_PX = 50;
 const STATS_GRID_DEFAULT_COLS = 4;
 const DEFAULT_MAP_HEIGHT_PX = MAP_DEFAULTS.height;
 
-/** Watch only the entities our sources point at, not the whole hass tree. */
+/** Watch only what the card shows, not the whole hass tree. */
 function relevantEntitiesChanged(
   oldHass: HomeAssistant | undefined,
   newHass: HomeAssistant | undefined,
@@ -38,6 +46,11 @@ function relevantEntitiesChanged(
 ): boolean {
   if (!oldHass) return true;
   if (!newHass) return false;
+  // User profile, unit system and theme. These objects are only replaced when
+  // something in them changed.
+  for (const k of ["locale", "config", "themes"] as const) {
+    if (oldHass[k] !== newHass[k]) return true;
+  }
   for (const id of entityIds) {
     if (oldHass.states[id] !== newHass.states[id]) return true;
   }
@@ -78,6 +91,10 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
 
   @query(".tv-map") private mapEl?: HTMLElement;
   private tripMap?: TripMap;
+  /** Units, language and time zone for the formatters. */
+  private fmt: FormatContext = {};
+  /** Calendar day of the last render, so "Today" does not outlive midnight. */
+  private renderedDay?: number;
   /** Memoized stats-row decorations, keyed on (trip, prevTrip) reference pair.
    *  Cleared whenever `trips` changes (refreshTrips() reassigns the array). */
   private rowCache?: { trip: Trip; prevTrip?: Trip; rows: WeakMap<StatsRow, RowComputed> };
@@ -205,6 +222,7 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
       return true;
     }
     if (changed.has("hass")) {
+      if (calendarDay(new Date(), this.fmt) !== this.renderedDay) return true;
       const oldHass = changed.get("hass") as HomeAssistant | undefined;
       const entityIds = (this.config.sources ?? [])
         .map((s) => s.entity)
@@ -215,6 +233,8 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
   }
 
   protected override willUpdate(changed: PropertyValues): void {
+    this.fmt = formatContext(this.hass, this.config?.units);
+    this.renderedDay = calendarDay(new Date(), this.fmt);
     if (changed.has("hass") || changed.has("config")) {
       this.refreshTrips();
     }
@@ -573,7 +593,7 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
         ? html`<div class="tv-title">${this.config.title}</div>`
         : nothing}
       <div class="tv-header">
-        <div class="tv-label">${renderLabel(this.config?.label?.template ?? DEFAULT_LABEL_TPL, trip)}</div>
+        <div class="tv-label">${renderLabel(this.config?.label?.template ?? DEFAULT_LABEL_TPL, trip, this.fmt)}</div>
         ${this.renderPager()}
       </div>
       <div
@@ -822,7 +842,7 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
     if (cached) return cached;
 
     const { display, numeric } = this.computeRowValue(row, trip);
-    const formatted = formatStat(display, row.format, row.decimals);
+    const formatted = formatStat(display, row.format, row.decimals, this.fmt);
 
     const matched = matchThreshold(numeric, row.thresholds);
     const decorationColor =
@@ -904,20 +924,18 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
     const cls = `tv-trend tv-trend-${info.sentiment}`;
     // Delta format precedence (most → least specific):
     //   1. trend.format if user set it explicitly
-    //   2. row.format IF it's a unit-converter preset ("km", "L", "duration")
-    //      — units must transfer to the delta or the number is meaningless
+    //   2. row.format if it is a unit preset or a bare percentage: units must
+    //      transfer to the delta or the number is meaningless
     //   3. plain numeric with smart decimals (integer → 0, float → 2)
     // Templates like "{v} / 100" are NOT inherited because the "/ 100"
     // suffix would misread on a delta. Users with max-suffix templates set
     // trend.format explicitly (usually `~` or "{v}").
-    const explicit = row.trend?.format;
-    const inheritsRowFormat = ["km", "L", "duration"].includes(row.format ?? "");
-    const fmt = explicit ?? (inheritsRowFormat ? row.format : undefined);
-    const smartDecimals =
-      row.decimals ?? (Number.isInteger(info.delta) ? 0 : 2);
+    const fmt = row.trend?.format ?? (suitsDelta(row.format) ? row.format : undefined);
+    const decimals =
+      row.decimals ?? (fmt ? undefined : Number.isInteger(info.delta) ? 0 : 2);
     const delta =
       showDelta && info.direction !== "flat"
-        ? ` ${formatStat(Math.abs(info.delta), fmt, smartDecimals)}`
+        ? ` ${formatStat(Math.abs(info.delta), fmt, decimals, this.fmt)}`
         : "";
     return html`<span class=${cls}>${arrow}${delta}</span>`;
   }

@@ -14,6 +14,28 @@ import {
 
 export type Schema = readonly Record<string, unknown>[];
 
+/** Stat and trend formats; any template can be typed as well. */
+const FORMAT_SELECTOR = {
+  select: {
+    custom_value: true,
+    mode: "dropdown",
+    options: [
+      { value: "distance", label: "Distance (follows units)" },
+      { value: "speed", label: "Speed (follows units)" },
+      { value: "pace", label: "Pace (follows units)" },
+      { value: "elevation", label: "Elevation (follows units)" },
+      { value: "km", label: "Always kilometres" },
+      { value: "mi", label: "Always miles" },
+      { value: "mph", label: "Always mph" },
+      { value: "L", label: "Litres" },
+      { value: "duration", label: "Duration" },
+      { value: "{v:.1f}", label: "1 decimal ({v:.1f})" },
+      { value: "{v:.2f}", label: "2 decimals ({v:.2f})" },
+      { value: "{v:.0%}", label: "Percent ({v:.0%})" },
+    ],
+  },
+};
+
 export const TOP_LEVEL_SCHEMA: Schema = [
   { name: "title", selector: { text: {} } },
   {
@@ -31,6 +53,18 @@ export const TOP_LEVEL_SCHEMA: Schema = [
         },
       },
       { name: "default_index", selector: { number: { min: 0, mode: "box" } } },
+      {
+        name: "units",
+        selector: {
+          select: {
+            options: [
+              { value: "auto", label: "Auto (as set in Home Assistant)" },
+              { value: "metric", label: "Kilometres" },
+              { value: "imperial", label: "Miles" },
+            ],
+          },
+        },
+      },
     ],
   },
 ];
@@ -132,7 +166,7 @@ export const ROW_BASE_SCHEMA: Schema = [
   {
     type: "grid",
     schema: [
-      { name: "format", selector: { text: {} } },
+      { name: "format", selector: FORMAT_SELECTOR },
       {
         name: "decimals",
         selector: { number: { min: 0, max: 6, mode: "box" } },
@@ -229,23 +263,7 @@ export const TREND_SCHEMA: Schema = [
       { name: "invert", selector: { boolean: {} } },
     ],
   },
-  {
-    name: "format",
-    selector: {
-      select: {
-        custom_value: true,
-        mode: "dropdown",
-        options: [
-          { value: "{v:.1f}", label: "1 decimal ({v:.1f})" },
-          { value: "{v:.2f}", label: "2 decimals ({v:.2f})" },
-          { value: "{v:.0%}", label: "Percent ({v:.0%})" },
-          { value: "km", label: "Kilometres (km)" },
-          { value: "L", label: "Litres (L)" },
-          { value: "duration", label: "Duration (mm:ss)" },
-        ],
-      },
-    },
-  },
+  { name: "format", selector: FORMAT_SELECTOR },
 ];
 
 export const SOURCE_SCHEMA: Schema = [
@@ -348,6 +366,7 @@ export const EMPTY_STATE_SCHEMA: Schema = [
  *  keys equal to these before persisting, so the YAML stays minimal. Shared
  *  with the runtime via defaults.ts, so the two can't drift. */
 export const SECTION_DEFAULTS: Record<string, Record<string, unknown>> = {
+  top: { units: "auto" },
   pagination: PAGINATION_DEFAULTS,
   map: MAP_DEFAULTS,
   "map.polyline": POLYLINE_DEFAULTS,
@@ -368,6 +387,7 @@ export const HELPERS: Record<string, string> = {
 export const LABELS: Record<string, string> = {
   title: "Title",
   order: "Trip order",
+  units: "Units",
   default_index: "Default trip index",
 
   position: "Position",

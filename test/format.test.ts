@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  formatContext,
   formatDistance,
   formatDuration,
   formatPace,
@@ -8,10 +9,11 @@ import {
   formatTime,
   formatVolume,
   renderLabel,
+  suitsDelta,
   validateLabelTemplate,
 } from "../src/format.js";
 
-// `it.fails` marks a known bug: the body states the wanted behaviour. When the
+// `it` marks a known bug: the body states the wanted behaviour. When the
 // bug is fixed the test turns red, and `.fails` must be removed.
 
 const DASH = "—";
@@ -49,7 +51,7 @@ describe("formatRelativeDay", () => {
     expect(formatRelativeDay("2026-10-24T23:50:00+02:00")).not.toBe("Yesterday");
   });
 
-  it.fails("does not show a bare weekday for a date weeks in the future", () => {
+  it("does not show a bare weekday for a date weeks in the future", () => {
     vi.setSystemTime(new Date("2026-06-10T12:00:00+02:00"));
     expect(formatRelativeDay("2026-07-20T12:00:00+02:00")).toMatch(/\d/);
   });
@@ -75,9 +77,9 @@ describe("formatDistance", () => {
     [undefined, DASH],
   ])("%s -> %s", (v, out) => expect(formatDistance(v)).toBe(out));
 
-  it.fails("rolls over to km when rounding reaches 1000 m", () =>
+  it("rolls over to km when rounding reaches 1000 m", () =>
     expect(formatDistance(999.6)).toBe("1.00 km"));
-  it.fails("shows a dash for NaN", () =>
+  it("shows a dash for NaN", () =>
     expect(formatDistance(Number.NaN)).toBe(DASH));
 });
 
@@ -92,7 +94,7 @@ describe("formatDuration", () => {
     [null, DASH],
   ])("%s -> %s", (v, out) => expect(formatDuration(v)).toBe(out));
 
-  it.fails("shows a dash for NaN", () =>
+  it("shows a dash for NaN", () =>
     expect(formatDuration(Number.NaN)).toBe(DASH));
 });
 
@@ -130,11 +132,11 @@ describe("formatStat", () => {
   it("accepts numeric strings", () =>
     expect(formatStat("1500", "km", undefined)).toBe("1.50 km"));
 
-  it.fails("honours `decimals` with format km", () =>
+  it("honours `decimals` with format km", () =>
     expect(formatStat(12345, "km", 1)).toBe("12.3 km"));
-  it.fails("expands {v:.1%}", () =>
+  it("expands {v:.1%}", () =>
     expect(formatStat(0.4812, "{v:.1%}", undefined)).toBe("48.1%"));
-  it.fails("treats an empty string as missing, not zero", () =>
+  it("treats an empty string as missing, not zero", () =>
     expect(formatStat("", "km", undefined)).toBe(DASH));
 });
 
@@ -159,8 +161,81 @@ describe("label template", () => {
     expect(renderLabel("{label}", { ...trip, label: "{distance}" })).toBe(
       "{distance}",
     ));
-  it.fails("does not throw on a trip without stats", () =>
+  it("does not throw on a trip without stats", () =>
     expect(
       renderLabel("{distance}", { ...trip, stats: undefined } as never),
     ).toBe(DASH));
+});
+
+describe("units", () => {
+  const hass = (length: string, locale = {}) => ({
+    locale: { language: "en", number_format: "language", time_format: "language", ...locale },
+    config: { unit_system: { length }, time_zone: "America/New_York" },
+  });
+  const km = formatContext(hass("km"), undefined);
+  const mi = formatContext(hass("mi"), "auto");
+
+  it("auto follows Home Assistant, an explicit setting wins", () => {
+    expect(km.imperial).toBe(false);
+    expect(mi.imperial).toBe(true);
+    expect(formatContext(hass("mi"), "metric").imperial).toBe(false);
+    expect(formatContext(hass("km"), "imperial").imperial).toBe(true);
+    expect(formatContext(undefined, undefined).imperial).toBe(false);
+  });
+  it.each([
+    ["distance", 16093.44, 2, "16.09 km", "10.00 mi"],
+    ["distance", 16093.44, 0, "16 km", "10 mi"],
+    ["distance", 120, undefined, "120 m", "394 ft"],
+    ["speed", 32.4, undefined, "32.4 km/h", "20.1 mph"],
+    ["speed", 120, 0, "120 km/h", "75 mph"],
+    ["elevation", 214, undefined, "214 m", "702 ft"],
+    ["pace", 332, undefined, "5:32 /km", "8:54 /mi"],
+    // Fixed units do what they say, whatever the setting.
+    ["km", 16093.44, 1, "16.1 km", "16.1 km"],
+    ["mi", 16093.44, 1, "10.0 mi", "10.0 mi"],
+    ["mph", 32.4, undefined, "20.1 mph", "20.1 mph"],
+    ["{v:.1f} km/h", 32.4, undefined, "32.4 km/h", "32.4 km/h"],
+  ])("%s of %s (decimals %s)", (format, v, decimals, metric, imperial) => {
+    expect(formatStat(v, format, decimals, km)).toBe(metric);
+    expect(formatStat(v, format, decimals, mi)).toBe(imperial);
+  });
+  it("the {distance} token follows the setting", () => {
+    const trip = { stats: { distance_m: 16093.44 } };
+    expect(renderLabel("{distance}", trip, mi)).toBe("10.00 mi");
+  });
+  it("deltas reuse unit presets and bare percentages only", () => {
+    for (const f of ["km", "distance", "pace", "L", "{v:.0%}"]) expect(suitsDelta(f)).toBe(true);
+    for (const f of [undefined, "{v} / 100", "{v:.1f} km/h", "constructor"])
+      expect(suitsDelta(f)).toBe(false);
+  });
+});
+
+describe("user profile", () => {
+  const ctx = (locale = {}) =>
+    formatContext(
+      { locale: { language: "en", ...locale }, config: { time_zone: "America/New_York" } },
+      undefined,
+    );
+  const noon = "2026-04-27T16:05:00Z"; // 12:05 in New York
+
+  it("uses 12 or 24 h and the server time zone", () => {
+    const server = { time_zone: "server" };
+    expect(formatTime(noon, ctx({ ...server, time_format: "24" }))).toBe("12:05");
+    expect(formatTime(noon, ctx({ ...server, time_format: "12" }))).toMatch(/^12:05\sPM$/);
+    expect(formatTime(noon, ctx({ ...server, time_format: "language" }))).toMatch(/PM$/);
+  });
+  it("finds the calendar day in the server time zone", () => {
+    vi.useFakeTimers({ now: new Date("2026-04-28T03:00:00Z") }); // 27 April, 23:00
+    expect(formatRelativeDay(noon, ctx({ time_zone: "server" }))).toBe("Today");
+    vi.useRealTimers();
+  });
+  it("uses the number and date format", () => {
+    const de = ctx({ number_format: "decimal_comma", date_format: "YMD" });
+    expect(formatStat(12345678, "km", 1, de)).toBe("12.345,7 km");
+    expect(formatStat(32.44, "{v:.1f} km/h", undefined, de)).toBe("32,4 km/h");
+    expect(formatStat(2026, "{v}", undefined, de)).toBe("2026");
+    expect(formatRelativeDay("2020-04-27T12:00:00Z", de)).toBe("2020/04/27");
+    const none = ctx({ number_format: "none" });
+    expect(formatStat(12345678, "km", 1, none)).toBe("12345.7 km");
+  });
 });

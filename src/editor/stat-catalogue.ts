@@ -20,6 +20,9 @@ export interface StatCatalogueEntry {
   ratio_of?: string;
   /** Default `format` string when stamped onto a fresh row. */
   defaultFormat?: string;
+  /** Default of releases before 0.3.0. Rows that still carry it count as not
+   *  customised when another stat is picked. */
+  legacyFormat?: string;
   /** Default `icon` when stamped onto a fresh row. */
   defaultIcon?: string;
   /** Default `decimals` when stamped onto a fresh row. */
@@ -33,7 +36,8 @@ export const STAT_CATALOGUE: StatCatalogueEntry[] = [
     label: "Distance",
     description: "Total distance travelled",
     key: "stats.distance_m",
-    defaultFormat: "km",
+    defaultFormat: "distance",
+    legacyFormat: "km",
     defaultIcon: "mdi:map-marker-distance",
     defaultDecimals: 2,
   },
@@ -51,16 +55,20 @@ export const STAT_CATALOGUE: StatCatalogueEntry[] = [
     label: "Avg speed",
     description: "Average speed across the trip",
     key: "stats.average_speed_kmh",
-    defaultFormat: "{v:.1f} km/h",
+    defaultFormat: "speed",
+    legacyFormat: "{v:.1f} km/h",
     defaultIcon: "mdi:speedometer-medium",
+    defaultDecimals: 1,
   },
   {
     id: "max_speed",
     label: "Max speed",
     description: "Peak speed during the trip",
     key: "stats.max_speed_kmh",
-    defaultFormat: "{v} km/h",
+    defaultFormat: "speed",
+    legacyFormat: "{v} km/h",
     defaultIcon: "mdi:speedometer",
+    defaultDecimals: 0,
   },
   // Fuel
   {
@@ -97,7 +105,7 @@ export const STAT_CATALOGUE: StatCatalogueEntry[] = [
   {
     id: "pace",
     label: "Pace",
-    description: "Seconds per km, shown as m:ss /km",
+    description: "Seconds per km, shown as m:ss /km or /mi",
     key: "stats.pace_s_per_km",
     defaultFormat: "pace",
     defaultIcon: "mdi:run-fast",
@@ -107,7 +115,8 @@ export const STAT_CATALOGUE: StatCatalogueEntry[] = [
     label: "Elevation gain",
     description: "Total ascent",
     key: "stats.elevation_gain_m",
-    defaultFormat: "{v:.0f} m",
+    defaultFormat: "elevation",
+    legacyFormat: "{v:.0f} m",
     defaultIcon: "mdi:trending-up",
   },
   {

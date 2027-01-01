@@ -264,6 +264,7 @@ export class JourneyViewerCardEditor
     const topData = {
       title: c.title,
       order: c.order,
+      units: c.units,
       default_index: c.default_index,
     };
 
@@ -812,7 +813,10 @@ export class JourneyViewerCardEditor
     const untouched = (v: unknown, prevDefault: unknown) =>
       v == null || v === "" || v === prevDefault;
     if (untouched(stamped.label, prev.label)) stamped.label = entry.label;
-    if (untouched(stamped.format, prev.defaultFormat)) {
+    if (
+      untouched(stamped.format, prev.defaultFormat) ||
+      stamped.format === prev.legacyFormat
+    ) {
       if (entry.defaultFormat) stamped.format = entry.defaultFormat;
       else delete stamped.format;
     }

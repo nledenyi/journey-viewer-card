@@ -116,6 +116,9 @@ export interface Trip {
 
 // ─── Card config schema ─────────────────────────────────────────────────────
 
+/** "auto" follows Home Assistant's unit system. */
+export type Units = "auto" | "metric" | "imperial";
+
 export type ColorBy = "solid" | "ev" | "overspeed" | "highway" | "mode";
 
 export interface SourceConfig {
@@ -206,7 +209,7 @@ export interface TrendConfig {
    *  the row's format often includes a max-suffix ("/ 100") or unit that
    *  doesn't make sense on a delta. Defaults to plain numeric with
    *  row.decimals precision. Same template tokens as `format`: "{v}",
-   *  "{v:.1f}", "{v:.0%}", or "duration"/"km"/"L" presets. */
+   *  "{v:.1f}", "{v:.0%}", or the presets. */
   format?: string;
 }
 
@@ -218,7 +221,8 @@ export interface StatsRow {
    *  Source-agnostic: any two numeric paths can be composed. */
   ratio_of?: string;
   label: string;
-  /** "km" | "L" | "duration" | "{v:fmt}" template. */
+  /** A preset ("distance", "speed", "pace", "elevation", "km", "mi", "mph",
+   *  "L", "duration") or a template such as "{v:.1f} bpm". */
   format?: string;
   decimals?: number;
   /** Static fallback icon. Overridden by a matched threshold's `icon`. */
@@ -250,6 +254,7 @@ export interface CardConfig extends LovelaceCardConfig {
   title?: string;
   sources: SourceConfig[];
   order?: "newest_first" | "oldest_first";
+  units?: Units;
   default_index?: number;
   pagination?: PaginationConfig;
   label?: { template?: string };
