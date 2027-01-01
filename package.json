@@ -1,7 +1,7 @@
 {
   "name": "journey-viewer-card",
   "version": "0.2.1",
-  "description": "Paginated GPS journey viewer for Home Assistant. Drive, ride, run, hike, sail. Source-agnostic: Toyota, Strava, Garmin, Komoot, OwnTracks-replay, or any custom integration.",
+  "description": "Home Assistant dashboard card that shows trips one at a time on a map, with stats. Works with ha_toyota, or any sensor with a list of trips.",
   "type": "module",
   "main": "dist/journey-viewer-card.js",
   "scripts": {

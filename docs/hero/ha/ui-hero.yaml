@@ -1,0 +1,64 @@
+title: Trips
+views:
+  - title: Trips
+    path: main
+    type: sections
+    max_columns: 2
+    sections:
+      - type: grid
+        cards:
+          - type: custom:journey-viewer-card
+            title: RAV4
+            default_index: 1
+            sources:
+              - name: RAV4
+                icon: mdi:car
+                entity: sensor.rav4_recent_trips
+                route_service: jv_demo.get_trip_route
+                route_service_data: { trip_id: $trip_id }
+            map: { height: 300, polyline: { color_by: ev } }
+            stats_grid:
+              columns_default: 3
+              columns_mobile: 3
+              rows:
+                - { key: stats.distance_m, label: Distance, format: distance, icon: "mdi:map-marker-distance" }
+                - { key: stats.duration_s, label: Duration, format: duration, icon: "mdi:timer-outline" }
+                - { key: stats.average_speed_kmh, label: Avg speed, format: speed, decimals: 0, icon: "mdi:speedometer" }
+                - { key: stats.fuel_consumption_ml, label: Fuel, format: L, decimals: 2, icon: "mdi:gas-station" }
+                - key: stats.ev_distance_m
+                  ratio_of: stats.distance_m
+                  label: EV share
+                  icon: mdi:leaf
+                  format: "{v:.0%}"
+                  bar: { max: 1, color: "rgba(29, 140, 248, 0.35)" }
+                - key: scores.global
+                  label: Score
+                  icon: mdi:medal
+                  format: "{v}"
+                  thresholds:
+                    - { value: 0, color: var(--error-color) }
+                    - { value: 50, color: var(--warning-color) }
+                    - { value: 75, color: var(--success-color) }
+                  trend: { show_delta: true }
+      - type: grid
+        cards:
+          - type: custom:journey-viewer-card
+            title: Workouts
+            sources:
+              - name: Workouts
+                icon: mdi:run
+                entity: sensor.recent_workouts
+                route_service: jv_demo.get_trip_route
+                route_service_data: { trip_id: $trip_id }
+            label: { template: "{label}" }
+            map: { height: 300, polyline: { palette: { solid: "#e8590c" } } }
+            stats_grid:
+              columns_default: 3
+              columns_mobile: 3
+              rows:
+                - { key: stats.distance_m, label: Distance, format: distance, icon: "mdi:map-marker-distance" }
+                - { key: stats.duration_s, label: Time, format: duration, icon: "mdi:timer-outline" }
+                - { key: stats.pace_s_per_km, label: Pace, format: pace, icon: "mdi:run-fast" }
+                - { key: stats.elevation_gain_m, label: Climb, format: elevation, icon: "mdi:elevation-rise" }
+                - { key: stats.average_heartrate_bpm, label: Heart rate, format: "{v:.0f} bpm", icon: "mdi:heart-pulse" }
+                - { key: stats.calories_kcal, label: Energy, format: "{v:.0f} kcal", icon: "mdi:fire" }

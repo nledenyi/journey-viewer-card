@@ -17,6 +17,10 @@ strava-trips.json
 *-trips.json
 sample-trips-*.json
 
+# docs/hero/make.sh: downloaded routes and generated trips
+docs/hero/cache/
+docs/hero/trips.json
+
 # vite preview build cache
 .vite/
 

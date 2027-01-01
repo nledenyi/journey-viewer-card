@@ -294,7 +294,7 @@ export interface SourcePreset {
 export const SOURCE_PRESETS: SourcePreset[] = [
   {
     id: "toyota",
-    label: "Toyota (ha_toyota fork)",
+    label: "Toyota (ha_toyota)",
     // Card defaults - both keys deleted from YAML.
   },
   {

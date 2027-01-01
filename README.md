@@ -1,33 +1,215 @@
 # Journey Viewer Card
 
-Paginated GPS journey viewer for Home Assistant. Browse past drives, rides, runs, hikes — one journey at a time on a map, with stats and driving-score detail below.
+A Home Assistant dashboard card that shows your trips one at a time: the route on a map, with distance, duration, speed, fuel and scores below it. Page through past drives, rides, runs and hikes.
 
-**Source-agnostic.** Toyota, Strava, Garmin, Komoot, OwnTracks-replay, or any custom integration that exposes journey data in the [contract shape](#data-contract).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nledenyi/journey-viewer-card/main/docs/img/hero-dark.png">
+  <img alt="Two Journey Viewer cards on a Home Assistant dashboard: a car trip coloured by electric and combustion driving, and a run" src="https://raw.githubusercontent.com/nledenyi/journey-viewer-card/main/docs/img/hero-light.png">
+</picture>
 
-![Journey Viewer Card](docs/img/hero.png)
+<sub>Invented trips on real roads. Map data © OpenStreetMap contributors.</sub>
 
-> **Status: v0.1.** Card + visual editor are feature-complete against the [data contract](#data-contract). Live HA usage requires a producer integration (e.g. a modified `ha_toyota`) exposing a sensor with `attributes.trips[]`. For development the Vite harness proxies your live HA instance (see [Development](#development)); without the proxy env vars it renders the empty state and HMR still works.
+## What works with what
 
-## Why this card exists
+The card needs a sensor with a list of trips in the [format below](#data-contract).
 
-Home Assistant has good integrations for vehicles (Toyota, Tesla, BMW), fitness (Strava, Garmin), and continuous tracking (OwnTracks). What it doesn't have is a **viewer** for the per-journey detail those integrations carry. Lock state, energy charts, parking pin — all available. "Show me my last drive on a map" — until now, no card.
-
-`nathan-gs/ha-map-card` (the closest existing card) does continuous-history paths beautifully but isn't journey-paginated. This card fills that specific gap.
+| Source | Setup |
+|---|---|
+| Toyota ([ha_toyota](https://github.com/pytoyoda/ha_toyota) 3.0.0 or newer) | Works directly. See the [quick start](#toyota-quick-start). |
+| Strava ([ha_strava](https://github.com/craibo/ha_strava) 4.3.1 or newer) | Needs a template sensor that you write. ha_strava has one device per activity and no list of trips. It can supply the routes (see [route loading](#route-loading)). Not tested with a real Strava account. |
+| Anything else | Any template sensor, script or integration that builds the list. |
 
 ## Features
 
-- **One journey per view, prev/next pagination** (or keyboard arrows).
-- **Map with route polyline**, optionally coloured by EV vs ICE / overspeed / highway / drive-mode.
-- **Lazy route loading**: trips can ship metadata-only in the sensor attributes (keeping HA's recorder + WebSocket payloads small) and the card fetches the full polyline on demand via a service call ([`route_service`](#lazy-route-loading)).
-- **Start/end pins** + behaviour markers for hard-accel/brake events along the route.
-- **Stats grid** below the map: distance, duration, max/avg speed, fuel, driving scores, EV ratio, etc. — fully configurable rows.
-- **Multi-source aware**: configure `sources: []` with one entry per data source (e.g. one car + one Strava). Trips can be combined or per-source.
-- **Theme-aware**: respects HA's dark/light/custom theme variables.
-- **Performance-aware**: `shouldUpdate()` short-circuits on unrelated `hass` ticks; map doesn't rebuild on every poll.
+- One trip per view, with previous and next buttons or the arrow keys.
+- Route on the map in one colour, or coloured by electric and combustion, overspeed, highway or drive mode.
+- Map tiles come from your own Home Assistant (2026.9 or newer). Dark themes get a dark map.
+- Stats grid with your choice of rows, colour thresholds, bars and trend arrows.
+- Kilometres or miles, and your own time, date and number format, as set in Home Assistant.
+- Several sources in one card, mixed and sorted by date.
+- Routes are loaded only for the trip you look at.
+- Visual editor.
+
+## Install
+
+The card is a custom repository for now.
+
+[![Open this card in the Marketplace of your Home Assistant.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=nledenyi&repository=journey-viewer-card&category=plugin)
+
+The Marketplace is part of Home Assistant since 2026.11, where it replaced HACS. Without the button: open the Marketplace, select **Add from link** in the upper-right corner, and enter `https://github.com/nledenyi/journey-viewer-card`. Custom repositories need a connected GitHub account; the Marketplace asks for it. Then install the card and reload the page.
+
+**Home Assistant before 2026.11:** in [HACS](https://hacs.xyz), open the three-dot menu, choose **Custom repositories**, and add the same address with type **Dashboard**.
+
+**By hand:** copy `dist/journey-viewer-card.js` to `/config/www/community/journey-viewer-card/`. Then add `/local/community/journey-viewer-card/journey-viewer-card.js` as a JavaScript module under **Settings > Dashboards > three-dot menu > Resources**.
+
+## Toyota quick start
+
+1. Install [ha_toyota](https://github.com/pytoyoda/ha_toyota) and set up your car.
+2. Open the options of the integration and raise **Recent trips to keep in cache** to 10 or more (up to 20). The default is 1, and then the card shows "1 / 1".
+3. Add the Journey Viewer card to a dashboard and pick `sensor.<your car>_recent_trips`.
+
+The sensor fills up as you drive. To load older trips at once, run the action `toyota.refresh_recent_trips` with a `limit` of up to 50.
+
+Toyota does not give a position for acceleration and braking events at the moment, so `markers.behaviours` shows nothing for Toyota.
+
+## Configuration
+
+The visual editor covers most of this. Only `sources` is required.
+
+```yaml
+type: custom:journey-viewer-card
+title: RAV4 trips
+
+sources:
+  - name: RAV4
+    entity: sensor.rav4_recent_trips
+    color: "#e63946"            # line colour with color_by: solid
+    icon: mdi:car               # shown beside the trip label
+    # route_service and route_service_data: see "Route loading"
+
+units: auto                     # auto | metric | imperial, see "Units"
+order: newest_first             # newest_first | oldest_first
+default_index: 0                # trip to show first, 0 is the first in order
+
+tap_action: { action: more-info }   # see "Actions"
+hold_action: { action: none }
+double_tap_action: { action: none }
+
+pagination:
+  show_counter: true            # "1 / 5"
+  wrap: false                   # go round at the ends
+  keyboard: true                # left and right arrow keys
+
+label:
+  template: "{relative_day} {start_time} ({distance} / {duration})"
+  # also: {end_time} {label} {activity_type} {source}
+
+map:
+  height: 280
+  zoom_to_fit: true             # false: start point at a fixed zoom
+  padding_pct: 10               # space around the route, in pixels (not percent)
+  gestures: locked              # locked: the page scrolls | enabled: pan and zoom
+  tile_provider: auto           # auto | openstreetmap, see "Map tiles"
+  # tile_url, attribution: see "Map tiles"
+  polyline:
+    color_by: ev                # solid | ev | overspeed | highway | mode
+    weight: 4
+    opacity: 0.9
+    palette:                    # keys: solid ev ice overspeed highway mode_0 mode_1 ...
+      ev: "#1d8cf8"
+      ice: "#f6a800"
+  markers:
+    start: { color: "#2a9d8f" }
+    end: { color: "#e63946" }
+    behaviours:
+      enabled: false
+      style:
+        good: { color: "#2a9d8f", radius: 5 }
+        bad: { color: "#e63946", radius: 6 }
+      tooltip: "{type} severity={severity}"   # also {ts}
+
+stats_grid:
+  columns_default: 4
+  columns_mobile: 2             # used when the card is narrow
+  tile_bg_color: ~              # any CSS colour
+  tile_bg_alpha: 1.0            # 0 to 1, background only
+  rows:
+    - { key: stats.distance_m, label: Distance, format: distance }
+    - { key: stats.duration_s, label: Duration, format: duration }
+    - { key: stats.average_speed_kmh, label: Avg speed, format: speed }
+    - { key: stats.fuel_consumption_ml, label: Fuel, format: L, decimals: 2 }
+
+    # Colours, bar and trend arrow
+    - key: scores.global
+      label: Score
+      format: "{v} / 100"
+      icon: mdi:medal
+      thresholds:               # the last one that matches wins
+        - { value: 0, color: var(--error-color) }
+        - { value: 50, color: var(--warning-color) }
+        - { value: 80, color: var(--success-color), icon: mdi:medal-outline }
+      color_target: value       # value | tile
+      color_mode: solid         # solid | gradient
+      bar:
+        max: 100                # a number, or a path such as stats.distance_m
+        color: auto             # auto: the threshold colour
+        track: rgba(0, 0, 0, 0.06)
+      trend:                    # compared with the previous trip of this
+        position: after_value   # source and activity type
+        show_delta: true        # after_value | before_value | replace_icon
+        invert: false           # true when lower is better
+
+    # Ratio: key divided by ratio_of
+    - key: stats.ev_distance_m
+      ratio_of: stats.distance_m
+      label: EV share
+      format: "{v:.0%}"
+      bar: { max: 1 }
+
+empty_state:
+  title: No recent trips
+  body: Nothing in the last 14 days.
+  icon: mdi:car-off             # "" hides the icon
+```
+
+### Units
+
+`units: auto` follows the unit system of Home Assistant. Use `imperial` if you keep Home Assistant in metric but want miles, and `metric` for the opposite. The label and these formats follow the setting:
+
+| Format | Input | Metric | Imperial |
+|---|---|---|---|
+| `distance` | metres | 4.94 km, 120 m | 3.07 mi, 394 ft |
+| `speed` | km/h | 32.4 km/h | 20.1 mph |
+| `pace` | seconds per km | 5:32 /km | 8:54 /mi |
+| `elevation` | metres | 214 m | 702 ft |
+
+These never change: `km` is always kilometres, `mi` always miles, `mph` always miles per hour. `L` shows millilitres as litres, `duration` shows seconds as `9:09` or `1h 23m`.
+
+Everything else is a template: `{v}` is the value as it is, `{v:.1f}` has one decimal, `{v:.0%}` is a percentage. Text around it stays, for example `"{v:.0f} bpm"`.
+
+**Coming from 0.2:** rows made with the old editor contain `format: km` or `"{v:.1f} km/h"`. They keep showing kilometres. To get miles there, change them to `distance` and `speed`.
+
+Values in `thresholds` and `bar.max` are compared with the raw number in the trip, so always metres and km/h.
+
+### Actions
+
+A tap opens the details of the sensor the trip on screen came from. `tap_action`, `hold_action` and `double_tap_action` take the usual Home Assistant actions. Use `tap_action: { action: none }` to switch tapping off.
+
+The previous and next buttons, the zoom buttons and dragging the map do not count as a tap. With `gestures: enabled` the map only pans and zooms, so tap the label or the stats instead.
+
+With more than one of these cards on a page, the arrow keys work on the card that has the focus or is under the mouse.
+
+### Map tiles
+
+Home Assistant 2026.9 and newer has its own proxy for OpenStreetMap, and the card uses it. Your browser does not contact OpenStreetMap, and no key is needed. On older versions the card loads the tiles from OpenStreetMap directly, which tells OpenStreetMap the address of your Home Assistant.
+
+- `auto` shows a dark map with a dark theme.
+- `openstreetmap` (or `osm`) stays light.
+- `carto-positron` and `carto-dark-matter` from older releases now mean `auto`, because CARTO asks for an API key.
+
+To use another source of raster tiles:
+
+```yaml
+map:
+  tile_url: https://tiles.example.com/{z}/{x}/{y}.png
+  attribution: "© Example Maps"     # plain text, shown on the map
+```
+
+These tiles are loaded by the browser, which sends that server the address of your Home Assistant. They are not darkened.
+
+### Several sources
+
+```yaml
+sources:
+  - { name: RAV4, entity: sensor.rav4_recent_trips, icon: mdi:car }
+  - { name: Cycling, entity: sensor.my_cycling_trips, icon: mdi:bike, color: "#2a9d8f" }
+```
+
+The trips of all sources are mixed and sorted by date. Use one card per source to keep them apart.
 
 ## Data contract
 
-Each source's `entity` should expose `attributes.trips[]`, where each item matches:
+The sensor has an attribute `trips`, a list of trips like this one:
 
 ```json
 {
@@ -60,9 +242,9 @@ Each source's `entity` should expose `attributes.trips[]`, where each item match
 }
 ```
 
-Per-route-point flags are optional and drive the polyline colouring: `isEv`, `overspeed`, `highway`, `mode`. Behaviours are GPS-tagged events (hard accel/brake) that render as map markers.
+The flags on route points are optional and drive the line colours: `isEv`, `overspeed`, `highway`, `mode`. `behaviours` are events with a position, such as hard braking, drawn as markers.
 
-Everything under `stats` is an open namespace - the stats grid reads any dot-path. For sport/fitness sources the card's stat picker additionally knows these optional keys; supply whichever your source has:
+Everything under `stats` is an open namespace: the stats grid reads any dot-path. The stat picker in the editor also knows these keys for sports:
 
 ```json
 "stats": {
@@ -73,13 +255,13 @@ Everything under `stats` is an open namespace - the stats grid reads any dot-pat
 }
 ```
 
-### Lazy route loading
+### Route loading
 
-`route` is **optional**. Entity attributes are recorded to HA's database on every state change and broadcast to every websocket subscriber, so a full GPS polyline per trip quickly bloats both (HA warns at 16 KiB per entity). The recommended producer shape is:
+`route` is optional. Home Assistant stores attributes in its database and sends them to every open browser, so long routes do not belong there. Better:
 
-- The sensor ships each trip with metadata + `route_point_count` (how many points exist upstream), but **without** `route`.
-- The card calls the source's `route_service` (default `toyota.get_trip_route`) when the user navigates to a trip, and the service returns `{route: [...]}` (a response-supporting service, HA 2024.4+).
-- The call payload is configurable per source via `route_service_data`, with `$trip_id` / `$device_id` placeholders. The default is `{device_id: $device_id, trip_id: $trip_id}` (ha_toyota's shape). For `ha_strava` ≥ 4.3.1 use:
+- The sensor lists each trip with `route_point_count`, the number of points there are, and without `route`.
+- When you page to a trip, the card calls the source's `route_service`. It must return `{route: [...]}`. The default is `toyota.get_trip_route`.
+- `route_service_data` is the payload. `$trip_id` and `$device_id` are filled in. The default, `{device_id: $device_id, trip_id: $trip_id}`, is for ha_toyota. For ha_strava use:
 
   ```yaml
   route_service: ha_strava.get_activity_route
@@ -87,266 +269,66 @@ Everything under `stats` is an open namespace - the stats grid reads any dot-pat
     activity_id: $trip_id
   ```
 
-  `$device_id` is resolved from the source entity's device; sources without a device (template sensors) must use a payload that doesn't reference it. A value that is exactly `$trip_id` passes the trip's `id` through verbatim (numeric ids stay numeric); embedded placeholders (`"trip-$trip_id"`) substitute as strings.
-- Fetched routes are cached per card instance; navigating back to a trip doesn't re-call the service.
+`$device_id` is the device of the source entity. Template sensors have none, so their payload must not use it. A value that is just `$trip_id` keeps the type of the id, so a number stays a number.
 
-Trips that arrive **with** `route` inline (fixtures, small datasets, template sensors) skip the service call entirely. Set `route_service: ""` on a source to disable lazy-loading for it.
+The card keeps the routes it has loaded. If a route cannot be loaded, the map says "Route unavailable" and the card asks again when you return to the trip.
 
-## Configuration
-
-```yaml
-type: custom:journey-viewer-card
-title: "RAV4 recent trips"
-
-sources:
-  - name: "RAV4"
-    entity: sensor.rav4_recent_trips      # exposes attributes.trips[]
-    color: "#e63946"                      # default polyline color (used when color_by: solid)
-    icon: mdi:car
-    route_service: toyota.get_trip_route  # service for lazy route loading (default).
-                                          # "" disables; see "Lazy route loading".
-    route_service_data:                   # payload for the route_service call.
-      device_id: $device_id               # placeholders: $trip_id, $device_id.
-      trip_id: $trip_id                   # this default matches ha_toyota;
-                                          # ha_strava wants {activity_id: $trip_id}.
-
-order: newest_first                       # newest_first | oldest_first
-default_index: 0
-
-# Optional click handlers — routed through HA's standard action machinery
-# (more-info / toggle / call-service / navigate / url / none / fire-dom-event).
-# Defaults: tap → more-info on the first source's entity, hold/double_tap → none.
-tap_action:        { action: more-info }
-hold_action:       { action: navigate, navigation_path: /lovelace/journeys }
-double_tap_action: { action: none }
-
-pagination:
-  show_counter: true                      # "1 / 5"
-  wrap: false                             # disable [<] / [>] at edges
-  keyboard: true                          # ← / → paginate anywhere on the view
-                                          # (ignored while typing in an input)
-
-label:
-  template: "{relative_day} {start_time} ({distance} / {duration})"
-  # tokens: {relative_day} {start_time} {end_time} {distance} {duration}
-  #         {label} {activity_type} {source}   (from the trip object; "" when absent)
-  # e.g. a Strava-style feed: "{label} · {distance} / {duration}"
-
-map:
-  height: 280
-  zoom_to_fit: true                       # default false: center on start point
-                                          # at fixed zoom. true: fit whole route.
-  padding_pct: 10
-  gestures: locked                        # locked (default) | enabled
-  tile_provider: auto                     # auto (default: OSM light / Carto Dark Matter dark,
-                                          # follows the theme) | openstreetmap | carto-positron
-                                          # | carto-dark-matter
-  polyline:
-    color_by: ev                          # solid | ev | overspeed | highway | mode
-    weight: 4
-    opacity: 0.9
-    palette:
-      ev: "#1d8cf8"
-      ice: "#f6a800"
-      overspeed: "#e63946"
-  markers:
-    start: { color: "#2a9d8f", icon: mdi:play }
-    end:   { color: "#e63946", icon: mdi:flag-checkered }
-    behaviours:
-      enabled: true
-      style:
-        good: { color: "#2a9d8f", radius: 5 }
-        bad:  { color: "#e63946", radius: 6 }
-      tooltip: "{type} severity={severity}"
-
-stats_grid:
-  columns_default: 4
-  columns_mobile: 2
-  tile_bg_color: ~                 # any CSS color; default = theme's --jv-tile-bg
-  tile_bg_alpha: 1.0               # 0.0–1.0; fades the tile background only
-
-  # Each row is a stat tile. Beyond the basic key + label + format, a row
-  # can opt into FOUR independent decorators: thresholds (color+icon),
-  # color_target/color_mode, bar background, trend arrow.
-  rows:
-    # Plain tile
-    - { key: stats.distance_m, label: Distance, format: km, decimals: 2 }
-
-    # Score tile with threshold-coloured bar + trend arrow
-    - key: scores.global
-      label: Score
-      format: "{v} / 100"
-      icon: mdi:medal
-      thresholds:                  # walked top-to-bottom; last match wins.
-        - { value: 0,  color: var(--error-color) }     # value >= 0
-        - { value: 50, color: var(--warning-color) }   # value >= 50 (overrides red)
-        - { value: 80, color: var(--success-color), icon: mdi:medal-outline }
-      color_target: value          # value | tile  (default: value)
-      color_mode: solid            # solid | gradient (default: solid)
-      bar:
-        max: 100                   # number OR dot-path "stats.distance_m"
-        color: auto                # auto = follow thresholds + color_mode
-        track: rgba(0, 0, 0, 0.06) # unfilled portion
-      trend:
-        position: after_value      # after_value | before_value | replace_icon
-        show_delta: true
-        invert: false              # true if lower = better (e.g. fuel use)
-        format: ~                  # optional override for delta numeric format
-
-    # Ratio with bar (value = key / ratio_of, bar fills 0-1)
-    - key: stats.ev_distance_m
-      ratio_of: stats.distance_m   # value = ev_distance_m / distance_m
-      label: EV ratio
-      format: "{v:.0%}"
-      bar:
-        max: 1                     # ratio's natural domain
-        color: var(--journey-viewer-polyline-ev)
-
-    # More plain tiles
-    - { key: stats.duration_s,         label: "Duration",  format: "duration" }
-    - { key: stats.average_speed_kmh,  label: "Avg speed", format: "{v:.1f} km/h" }
-    - { key: stats.fuel_consumption_ml,label: "Fuel",      format: "L",           decimals: 3 }
-
-empty_state:
-  title: "No recent journeys"
-  body: "No journey data in the last 14 days."
-  icon: mdi:car-off                # default mdi:map-marker-off; "" hides the icon
-```
+A trip that has `route` in the attribute needs no call. `route_service: ""` switches loading off for a source.
 
 ## Theming
 
-The card respects HA theme variables (`--primary-color`, `--secondary-background-color`, `--card-background-color`, etc.) for all standard UI chrome. On top of that, three layers of theming are exposed for the journey-specific bits (polylines, markers, radii):
+The card uses the colours of your theme. The line colours can be set in three places. The first one found wins:
 
-### Customisation precedence
-
-For each colour or radius:
-
-1. **YAML config** under `map.polyline.palette.<key>` — highest. Per-card override.
-2. **CSS custom property** in a HA theme or `card_mod` — global override.
-3. **Hardcoded default** — sensible fallback for both light and dark themes.
-
-### Available CSS custom properties
+1. `map.polyline.palette` in the card. With `color_by: solid`, the `color` of the source comes next.
+2. A CSS variable from your theme or card_mod.
+3. The default.
 
 ```css
-/* Polyline colors (per color_by mode) */
 --journey-viewer-polyline-ev          /* default #1d8cf8 (blue)  */
 --journey-viewer-polyline-ice         /* default #f6a800 (orange) */
 --journey-viewer-polyline-overspeed   /* default #e63946 (red)    */
 --journey-viewer-polyline-highway     /* default #7b2cbf (purple) */
---journey-viewer-polyline-solid       /* default #e63946 (red)    */
+--journey-viewer-polyline-solid       /* default #e63946 (red), grey-blue with overspeed */
+--journey-viewer-polyline-mode_0      /* also mode_1, mode_2 ...     */
 ```
 
-### Theme YAML example
-
-Drop this in your `themes.yaml` to globally re-skin the card:
+In a theme:
 
 ```yaml
 my_theme:
-  # Card adopts these alongside its own variables
-  primary-color: "#ff5722"
-  card-background-color: "#fff8f0"
-  # Card-specific overrides
   journey-viewer-polyline-ev: "#39d353"
   journey-viewer-polyline-ice: "#ff7f50"
 ```
 
-### card_mod example
-
-For a one-off override on a single instance of the card:
+With card_mod:
 
 ```yaml
-type: custom:journey-viewer-card
-# ... rest of config
 card_mod:
   style: |
     :host {
       --journey-viewer-polyline-ev: hotpink;
-      --journey-viewer-polyline-ice: limegreen;
     }
 ```
 
-### Standard HA tokens used
-
-The card already adopts these without configuration:
-
-| Token | Used for |
-|---|---|
-| `--primary-color` | Pager buttons (border, hover fill), Leaflet attribution links |
-| `--text-primary-color` | Pager hover text |
-| `--primary-text-color` | Trip label, tile values |
-| `--secondary-text-color` | Tile labels, attribution, counter |
-| `--secondary-background-color` | Tile backgrounds, map placeholder |
-| `--card-background-color` | Legend overlay, Leaflet zoom buttons |
-| `--divider-color` | Subtle borders |
-| `--disabled-text-color` | Disabled pager state |
-| `--error-color` | Error banner |
-| `--ha-card-border-radius` | Map + tile rounding (falls back to 12px) |
-
-Switching themes (light/dark/custom) just works without further configuration.
-
-## Multi-source mode
-
-Configure several sources at once (e.g. car + cycling + hiking), and the card will browse trips across all of them:
-
-```yaml
-sources:
-  - { name: "RAV4",    entity: sensor.rav4_recent_trips,        icon: mdi:car }
-  - { name: "Cycling", entity: sensor.strava_recent_activities, icon: mdi:bike }
-  - { name: "Hiking",  entity: sensor.komoot_recent_tours,      icon: mdi:hiking }
-```
-
-Each source needs a normaliser somewhere upstream (a custom integration, a template sensor, a Python script automation) that converts the source-native shape into the card's data contract above.
-
-## Install
-
-### HACS (recommended)
-
-The card isn't in the HACS default repository list (yet), so add it as a custom repository:
-
-1. HACS → ⋮ (top-right) → **Custom repositories**.
-2. Repository: `https://github.com/nledenyi/journey-viewer-card`, type: **Dashboard**.
-3. Find "Journey Viewer Card" in HACS and click **Download**.
-4. HACS registers the Lovelace resource automatically (`/hacsfiles/journey-viewer-card/journey-viewer-card.js`). If you manage resources manually (YAML-mode dashboards), add that URL as a `module` resource.
-5. Hard-refresh your dashboard (Ctrl+Shift+R), then add a `custom:journey-viewer-card` to a view.
-
-### Manual
-
-1. Build the bundle: `npm install && npm run build`. Output at `dist/journey-viewer-card.js`.
-2. Copy `dist/journey-viewer-card.js` into your HA `/config/www/community/journey-viewer-card/journey-viewer-card.js`.
-3. Add a Lovelace resource: **Settings → Dashboards → ⋮ → Resources → Add**, URL `/local/community/journey-viewer-card/journey-viewer-card.js`, type `JavaScript Module`.
-4. Hard-refresh your dashboard (Ctrl+Shift+R), then add a `custom:journey-viewer-card` to a view.
-
 ## Development
-
-Local hot-reload preview against your live HA — no Docker rebuild, no committed fixture data:
 
 ```sh
 npm install
-cp .env.example .env.local
-# edit .env.local: set DEV_HA_URL and DEV_HA_TOKEN
-npm run dev
-# opens http://localhost:5173. Vite proxies /ha-api → your HA, injecting
-# the token server-side so it never reaches the browser.
+npm test
+npm run typecheck
+npm run build        # writes dist/journey-viewer-card.js, which is committed
 ```
 
-The dev harness reads `attributes.trips` from `sensor.rav4_recent_trips` (change in `dev/main.ts` if your sensor is named differently). If the env vars are missing, the proxy is disabled and you'll see the card's empty state — HMR still works for code changes.
-
-Build:
+For a live preview with your own trips:
 
 ```sh
-npm run build
-# output: dist/journey-viewer-card.js (single self-contained bundle)
+cp .env.example .env.local     # set DEV_HA_URL and DEV_HA_TOKEN
+npm run dev                    # http://localhost:5173
 ```
 
-### Visual config editor
+Vite passes `/ha-api` on to your Home Assistant and adds the token on the server side, so it never reaches the browser. The preview reads `sensor.rav4_recent_trips`; change that in `dev/main.ts`. Without the two variables you see the empty state.
 
-The card ships a built-in GUI editor (`getConfigElement`). When you add the card via "+ Add card" or click edit on an existing instance, HA loads `<journey-viewer-card-editor>` automatically. It covers:
-
-- All top-level fields (title, order, default index; `tap_action` / `hold_action` / `double_tap_action` and stats-grid tile background are YAML-only for now)
-- Sources list builder (add/remove/reorder, name, entity, icon, colour, route-loading preset: Toyota / Strava / None / custom service)
-- Pagination, label template, map (with polyline subsection), empty state
-- Stats grid row builder with a stat-catalogue picker (Distance, Duration, Avg/Max speed, Fuel, Score, EV/Eco/Highway ratio, custom path) plus per-row threshold ladder, bar background, and trend arrow editors
-- HA's built-in "Show code editor" covers anything beyond the GUI
+`docs/hero/make.sh` makes the pictures at the top of this page with a throwaway Home Assistant.
 
 ### Generating a Strava fixture (optional tool)
 
@@ -358,23 +340,19 @@ The card ships a built-in GUI editor (`getConfigElement`). When you add the card
 
 First run prompts for Strava API client_id / client_secret (create at https://www.strava.com/settings/api). Heads-up on the app's **Authorization Callback Domain**: this script needs `localhost`, but the `ha_strava` integration needs `my.home-assistant.io` - Strava only allows one. If you plan to use both, set it to `my.home-assistant.io` for the integration and change it to `localhost` temporarily when (re-)authorizing this script. The script opens a browser for OAuth, then writes the fixture. Tokens cached under `~/.config/strava-fixture.json`. The card itself never sees Strava data unless you wire it via a sensor; the script writes a JSON file you choose what to do with.
 
-### Localization
+### Notes
 
-The card currently ships English-only strings. The architecture is ready for multi-language support without rewrites — when the first translation arrives, add `src/localize/languages/<lang>.json` files and a small `localize(key, hass)` helper that picks `hass.locale.language` (mushroom / apexcharts / button-card all use this exact pattern). HA's built-in `hass.localize(key)` returns the key unchanged for non-core keys, so it can't be used for card-specific strings.
+- The strings of the card are English only.
+- `custom-card-helpers` is used for types and one small function. It is no longer maintained, so the source casts around its `HomeAssistant` type where that is out of date.
+- `src/action-handler-directive.ts` comes from [Mushroom](https://github.com/piitaya/lovelace-mushroom) (Apache-2.0).
 
-### Type sources
+## Credits
 
-The card depends on `custom-card-helpers` for `HomeAssistant`, `LovelaceCard`, `LovelaceCardEditor`, `LovelaceCardConfig`, and `ActionConfig`. The package is no longer actively maintained (last meaningful release ~2022) and its `HomeAssistant` interface drifts slightly from upstream HA. Some mature cards (mushroom, button-card) vendor a hand-trimmed subset instead. We use the package because we lean on its action / haptic / format utilities; if a future HA release breaks the interface, switching to a vendored `src/ha-types.ts` is the escape hatch.
-
-The action-handler Lit directive (`src/action-handler-directive.ts`) IS vendored — `custom-card-helpers` doesn't ship one, and mushroom's implementation is the de-facto standard.
-
-## Credits + related
-
-- Inspired by [Strava](https://strava.com)'s activity feed UX (paginated, map-per-activity, stats below).
-- Map rendering powered by [Leaflet](https://leafletjs.com) + [OpenStreetMap](https://openstreetmap.org).
-- Coexists with [`nathan-gs/ha-map-card`](https://github.com/nathan-gs/ha-map-card) — they do continuous tracking, this does per-journey detail.
-- Built with [Lit](https://lit.dev) + TypeScript.
+- Maps: [Leaflet](https://leafletjs.com) and [OpenStreetMap](https://www.openstreetmap.org/copyright).
+- Built with [Lit](https://lit.dev).
+- [gpbicego](https://github.com/gpbicego) fixed loading tiles from OpenStreetMap directly.
+- For continuous tracking instead of single trips, see [ha-map-card](https://github.com/nathan-gs/ha-map-card).
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).

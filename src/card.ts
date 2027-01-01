@@ -1278,7 +1278,7 @@ if (!customElements.get("journey-viewer-card")) {
     type: "journey-viewer-card",
     name: "Journey Viewer",
     description:
-      "Paginated GPS journey viewer. Drive, ride, run, hike. Toyota, Strava, Garmin, Komoot, generic.",
+      "Your trips one at a time, on a map with stats. For ha_toyota, or any sensor with a list of trips.",
     preview: true,
   });
   // HACS convention: emit a styled banner on first load so users can confirm

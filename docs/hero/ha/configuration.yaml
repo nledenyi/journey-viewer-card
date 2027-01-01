@@ -1,0 +1,21 @@
+homeassistant:
+  name: Home
+  unit_system: metric
+  time_zone: Europe/Madrid
+  country: ES
+  language: en
+  latitude: 43.32
+  longitude: -1.98
+  elevation: 10
+http:
+  server_host: 127.0.0.1
+  server_port: 18124
+frontend:
+lovelace:
+  resource_mode: yaml
+  resources:
+    - { url: /local/journey-viewer-card.js, type: module }
+  dashboards:
+    jv-hero: { mode: yaml, title: Trips, icon: "mdi:map-marker-path", show_in_sidebar: true, filename: ui-hero.yaml }
+jv_demo:
+logger: { default: warning }
