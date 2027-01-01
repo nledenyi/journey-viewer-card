@@ -87,6 +87,10 @@ export class TripMap {
     this.resizeObserver.observe(container);
   }
 
+  isBoundTo(el: HTMLElement | null | undefined): boolean {
+    return this.container === el;
+  }
+
   private onResize(entry: ResizeObserverEntry | undefined): void {
     if (!entry) return;
     const { width, height } = entry.contentRect;

@@ -399,6 +399,12 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
   }
 
   private ensureMap(): void {
+    // render() drops .tv-map in the empty states and creates a new one later;
+    // a TripMap bound to the old node would draw into a detached element.
+    if (this.tripMap && !this.tripMap.isBoundTo(this.mapEl)) {
+      this.tripMap.destroy();
+      this.tripMap = undefined;
+    }
     if (!this.mapEl || this.tripMap) return;
     this.tripMap = new TripMap(
       this.mapEl,
