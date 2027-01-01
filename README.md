@@ -355,6 +355,10 @@ Strava allows one Authorization Callback Domain per app. This script needs `loca
 - [gpbicego](https://github.com/gpbicego) fixed loading tiles from OpenStreetMap directly.
 - For continuous tracking instead of single trips, see [ha-map-card](https://github.com/nathan-gs/ha-map-card).
 
+## AI disclosure
+
+This card is built with AI agents from multiple providers, using [spec-kit](https://github.com/github/spec-kit) and a software factory workflow. Every change is reviewed and approved.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
