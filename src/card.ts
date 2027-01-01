@@ -35,8 +35,8 @@ import {
 import { MAP_DEFAULTS, PAGINATION_DEFAULTS } from "./defaults.js";
 import { STAT_CATALOGUE } from "./editor/stat-catalogue.js";
 
-/** Bumped on each release; surfaced in the HACS console banner. */
-const CARD_VERSION = "0.2.1";
+/** Bumped on each release; shown in the browser console. */
+const CARD_VERSION = "0.3.0";
 
 /** Layout constants used by getCardSize() to estimate a stable Lovelace size. */
 const CARD_HEADER_HEIGHT_PX = 60;
@@ -1207,6 +1207,7 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
     }
     /* Trend arrow colours by sentiment. */
     .tv-trend {
+      white-space: nowrap;
       font-weight: 500;
       margin: 0 4px;
       font-size: 13px;
