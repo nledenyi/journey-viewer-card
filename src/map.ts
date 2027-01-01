@@ -3,42 +3,7 @@
 import L from "leaflet";
 import type { MapConfig, RoutePoint, Trip } from "./types.js";
 import { MAP_DEFAULTS, POLYLINE_DEFAULTS } from "./defaults.js";
-
-/** Always-on minimal attribution (per OSM / CARTO usage policy). Styled tiny
- * and low-contrast in card.ts; fades up on hover for users who want to click
- * through to the source. */
-const TILE_PROVIDERS: Record<
-  string,
-  { url: string; attributionShort: string }
-> = {
-  openstreetmap: {
-    url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-    attributionShort:
-      '© <a href="https://www.openstreetmap.org/copyright">OSM</a>',
-  },
-  "carto-positron": {
-    url: "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png",
-    attributionShort:
-      '© <a href="https://www.openstreetmap.org/copyright">OSM</a>, © <a href="https://carto.com/attributions">CARTO</a>',
-  },
-  "carto-dark-matter": {
-    url: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
-    attributionShort:
-      '© <a href="https://www.openstreetmap.org/copyright">OSM</a>, © <a href="https://carto.com/attributions">CARTO</a>',
-  },
-};
-
-/** Resolve the effective tile-provider key for a map config + theme darkness.
- *  Exported so the card can tell whether a theme flip actually changes the
- *  tiles (unset/"auto" only) or is a no-op (explicit provider), and gate its
- *  re-render/rebuild on that. Single source of truth: only this function knows
- *  that "auto"/unset maps to Carto Dark Matter in dark and OSM in light. */
-export function resolveTileKey(cfg: MapConfig, dark: boolean): string {
-  if (cfg.tile_provider && cfg.tile_provider !== "auto") {
-    return cfg.tile_provider;
-  }
-  return dark ? "carto-dark-matter" : "openstreetmap";
-}
+import { addTiles, type TilesHass } from "./map-tiles.js";
 
 /** Hardcoded fallback palette used when neither the YAML config nor the theme
  * supplies a color. Picked to be readable on both light and dark base maps. */
@@ -93,7 +58,7 @@ function resolvePalette(
 export class TripMap {
   private map?: L.Map;
   private layer?: L.LayerGroup;
-  private tiles?: L.TileLayer;
+  private stopTiles?: () => void;
   private resizeObserver?: ResizeObserver;
   /** Deferred setTimeout / rAF callbacks still pending, so destroy() can
    *  cancel them wholesale — calling into a removed Leaflet instance throws
@@ -112,9 +77,7 @@ export class TripMap {
   constructor(
     private container: HTMLElement,
     private cfg: MapConfig,
-    /** HA theme darkness; drives the "auto" tile provider. Updated via
-     *  setDark() when the theme flips. */
-    private dark = false,
+    private hass?: TilesHass,
   ) {
     // Observe from day one. If render() is called while the container is
     // zero-sized (hidden conditional card, inactive tab, edit-mode layout
@@ -190,9 +153,6 @@ export class TripMap {
     const rect = this.container.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return undefined;
 
-    const tileKey = resolveTileKey(this.cfg, this.dark);
-    const provider = TILE_PROVIDERS[tileKey] ?? TILE_PROVIDERS.openstreetmap;
-
     // gestures: "locked" (default) → all interaction off. Page scroll passes
     // through cleanly on mobile. The +/- zoom buttons remain functional —
     // they're a separate UI element bound to map.zoomIn/Out, not gesture-
@@ -201,9 +161,7 @@ export class TripMap {
     const locked = this.cfg.gestures !== "enabled";
     const m = L.map(this.container, {
       zoomControl: true,
-      // Attribution stays on per OSM / CARTO usage-policy requirements. Style
-      // makes it tiny + low-contrast (see card.ts .leaflet-control-attribution
-      // rules). Hover fades it up to 0.9 opacity.
+      // OSM requires a visible credit.
       attributionControl: true,
       scrollWheelZoom: !locked,
       dragging: !locked,
@@ -212,14 +170,10 @@ export class TripMap {
       boxZoom: !locked,
       keyboard: !locked,
     });
-    // Drop Leaflet's "Leaflet" marketing prefix — keep just the OSM/CARTO link.
+    // Drop Leaflet's "Leaflet" marketing prefix — keep just the map credit.
     m.attributionControl.setPrefix(false);
 
-    this.tiles = L.tileLayer(provider.url, {
-      attribution: provider.attributionShort,
-      maxZoom: 19,
-      referrerPolicy: "strict-origin-when-cross-origin",
-    }).addTo(m);
+    this.stopTiles = addTiles(m, this.cfg, this.hass);
     this.map = m;
 
     // Defensive: even though the container had non-zero rect when we read it,
@@ -232,25 +186,6 @@ export class TripMap {
     this.deferTimeout(() => m.invalidateSize());
     this.deferFrame(() => m.invalidateSize());
     return m;
-  }
-
-  /** Update theme darkness. When that changes the effective tile provider
-   *  (unset/"auto" only), swap just the tile layer — viewport, polyline, and
-   *  markers stay intact, no full map rebuild needed. Replacing the layer
-   *  (rather than setUrl) keeps the attribution control in sync too, since
-   *  OSM and CARTO require different attributions. */
-  setDark(dark: boolean): void {
-    const before = resolveTileKey(this.cfg, this.dark);
-    this.dark = dark;
-    const after = resolveTileKey(this.cfg, dark);
-    if (before === after || !this.map || !this.tiles) return;
-    const provider = TILE_PROVIDERS[after] ?? TILE_PROVIDERS.openstreetmap!;
-    this.tiles.remove();
-    this.tiles = L.tileLayer(provider.url, {
-      attribution: provider.attributionShort,
-      maxZoom: 19,
-      referrerPolicy: "strict-origin-when-cross-origin",
-    }).addTo(this.map);
   }
 
   /** Replace all trip-specific layers with this trip's data. */
@@ -417,9 +352,9 @@ export class TripMap {
     this.pendingFrames.clear();
     this.resizeObserver?.disconnect();
     this.resizeObserver = undefined;
+    this.stopTiles?.();
     this.map?.remove();
     this.map = undefined;
-    this.tiles = undefined;
     this.layer = undefined;
     this.lastTrip = undefined;
     this.lastSize = { w: 0, h: 0 };

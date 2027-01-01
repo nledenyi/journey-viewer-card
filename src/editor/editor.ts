@@ -14,6 +14,7 @@ import { LitElement, css, html, nothing } from "lit";
 import { property, state } from "lit/decorators.js";
 import type { HomeAssistant, LovelaceCardEditor } from "custom-card-helpers";
 import type { CardConfig } from "../types.js";
+import { tileProvider } from "../map-tiles.js";
 import { fireConfigChanged } from "./fire.js";
 
 /** Force-register HA's internal editor primitives (`ha-form`,
@@ -265,7 +266,12 @@ export class JourneyViewerCardEditor
         ${this._section(
           "Map",
           html`
-            ${this._renderForm(MAP_SCHEMA, c.map, "map")}
+            ${this._renderForm(
+              MAP_SCHEMA,
+              // Retired values and aliases are not in the list of options.
+              { ...c.map, tile_provider: tileProvider(c.map?.tile_provider) },
+              "map",
+            )}
             <div class="jve-subhead">Polyline</div>
             ${this._renderForm(POLYLINE_SCHEMA, c.map?.polyline, "map.polyline")}
           `,

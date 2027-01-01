@@ -7,7 +7,7 @@
  *  Not every default is a `??` fallback at runtime: `show_counter` /
  *  `keyboard` use the `!== false` idiom (default true by construction),
  *  `gestures` uses `!== "enabled"` (default locked), and `tile_provider`
- *  "auto" is resolveTileKey's unset branch. Those stay literal here for the
+ *  "auto" is tileProvider's unset branch. Those stay literal here for the
  *  editor's benefit; changing them means changing the runtime idiom too.
  */
 

@@ -145,11 +145,15 @@ export interface MapConfig {
   zoom_to_fit?: boolean;
   padding_pct?: number;
   gestures?: "locked" | "enabled";
-  tile_provider?:
-    | "auto"
-    | "openstreetmap"
-    | "carto-positron"
-    | "carto-dark-matter";
+  /** "auto" (default) darkens the map with a dark theme, "openstreetmap"
+   *  (alias "osm") keeps it light. The carto-* values of older releases are
+   *  read as "auto". */
+  tile_provider?: string;
+  /** Own raster tile source, e.g. "https://tiles.example.com/{z}/{x}/{y}.png".
+   *  Replaces tile_provider. */
+  tile_url?: string;
+  /** Credit shown for tile_url, as plain text. */
+  attribution?: string;
   polyline?: {
     color_by?: ColorBy;
     weight?: number;

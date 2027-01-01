@@ -78,10 +78,8 @@ export const MAP_SCHEMA: Schema = [
         selector: {
           select: {
             options: [
-              { value: "auto", label: "Auto (follow theme)" },
-              { value: "openstreetmap", label: "OpenStreetMap" },
-              { value: "carto-positron", label: "Carto Positron (light)" },
-              { value: "carto-dark-matter", label: "Carto Dark Matter (dark)" },
+              { value: "auto", label: "OpenStreetMap, dark with a dark theme" },
+              { value: "openstreetmap", label: "OpenStreetMap, always light" },
             ],
           },
         },
@@ -89,6 +87,8 @@ export const MAP_SCHEMA: Schema = [
       { name: "zoom_to_fit", selector: { boolean: {} } },
     ],
   },
+  { name: "tile_url", selector: { text: {} } },
+  { name: "attribution", selector: { text: {} } },
 ];
 
 export const POLYLINE_SCHEMA: Schema = [
@@ -358,6 +358,8 @@ export const SECTION_DEFAULTS: Record<string, Record<string, unknown>> = {
  *  grammar isn't guessable from its label. */
 export const HELPERS: Record<string, string> = {
   template: `Tokens: ${LABEL_TOKENS.join(" ")}`,
+  tile_url:
+    "Example: https://tiles.example.com/{z}/{x}/{y}.png. Replaces the map style above.",
   route_service:
     "Blank falls back to the default Toyota service; pick the None preset to disable route loading.",
 };
@@ -378,7 +380,9 @@ export const LABELS: Record<string, string> = {
   height: "Map height (px)",
   padding_pct: "Fit padding (%)",
   gestures: "Gestures",
-  tile_provider: "Tile provider",
+  tile_provider: "Map style",
+  tile_url: "Own tile URL (optional)",
+  attribution: "Credit for own tiles",
   zoom_to_fit: "Zoom to fit route",
 
   color_by: "Colour by",

@@ -4,7 +4,8 @@ import type { ActionConfig, HomeAssistant, LovelaceCard } from "custom-card-help
 import { hasAction } from "custom-card-helpers";
 import leafletCss from "leaflet/dist/leaflet.css?inline";
 import type { CardConfig, RoutePoint, StatsRow, Trip } from "./types.js";
-import { TripMap, resolveTileKey } from "./map.js";
+import { TripMap } from "./map.js";
+import { tileUrlError, type TilesHass } from "./map-tiles.js";
 import { formatStat, renderLabel, validateLabelTemplate } from "./format.js";
 import { getByPath } from "./lookup.js";
 import { sortTrips, normalizeFromHass } from "./data.js";
@@ -66,8 +67,6 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
 
   @query(".tv-map") private mapEl?: HTMLElement;
   private tripMap?: TripMap;
-  /** Theme darkness the current TripMap was built with (auto tiles). */
-  private mapDark = false;
   /** Memoized stats-row decorations, keyed on (trip, prevTrip) reference pair.
    *  Cleared whenever `trips` changes (refreshTrips() reassigns the array). */
   private rowCache?: { trip: Trip; prevTrip?: Trip; rows: WeakMap<StatsRow, RowComputed> };
@@ -132,6 +131,10 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
         "journey-viewer-card: 'default_index' must be a non-negative integer",
       );
     }
+    const tileError = config.map?.tile_url && tileUrlError(config.map.tile_url);
+    if (tileError) {
+      throw new Error(`journey-viewer-card: map.tile_url: ${tileError}`);
+    }
     // Map options are baked into the Leaflet instance at construction time
     // (tile provider, gestures, zoom behaviour). If they changed, tear the
     // map down so updated() rebuilds it against the new config - otherwise
@@ -190,14 +193,6 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
       return true;
     }
     if (changed.has("hass")) {
-      // A theme flip only matters when it changes the effective tile layer
-      // (unset/"auto" provider). Compare resolved tile keys, not raw
-      // darkness: with an explicit provider the tiles are theme-independent,
-      // so this must stay false — otherwise the map never rebuilds to resync
-      // mapDark and every later hass update slips through this gate.
-      const map = this.config.map ?? {};
-      if (resolveTileKey(map, this.mapDark) !== resolveTileKey(map, this.isDark()))
-        return true;
       const oldHass = changed.get("hass") as HomeAssistant | undefined;
       const entityIds = (this.config.sources ?? [])
         .map((s) => s.entity)
@@ -242,14 +237,6 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
     // double-bail strategy is more reliable than scheduling rAFs from
     // firstUpdated, which races with Lit's internal property batch updates
     // inside HA's grid sections layout.
-    const dark = this.isDark();
-    // Theme flip: TripMap swaps just the tile layer when the effective
-    // provider changes (auto/unset only) — viewport and layers stay intact.
-    this.tripMap?.setDark(dark);
-    // Resync unconditionally, even with no map (empty/warning state), so the
-    // theme gate in shouldUpdate() can't get stuck returning true on every
-    // hass update while mapDark stays stale.
-    this.mapDark = dark;
     this.ensureMap();
     const trip = this.currentTrip;
     if (this.tripMap && trip) {
@@ -411,19 +398,13 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
     this.rowCache = undefined;
   }
 
-  /** hass.themes.darkMode is set by the frontend at runtime but missing from
-   *  custom-card-helpers' Themes type. */
-  private isDark(): boolean {
-    return (
-      (this.hass?.themes as { darkMode?: boolean } | undefined)?.darkMode ??
-      false
-    );
-  }
-
   private ensureMap(): void {
     if (!this.mapEl || this.tripMap) return;
-    this.mapDark = this.isDark();
-    this.tripMap = new TripMap(this.mapEl, this.config?.map ?? {}, this.mapDark);
+    this.tripMap = new TripMap(
+      this.mapEl,
+      this.config?.map ?? {},
+      this.hass as unknown as TilesHass,
+    );
   }
 
   override disconnectedCallback(): void {
@@ -988,23 +969,22 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
     .leaflet-bar a:hover {
       background-color: var(--secondary-background-color, #eee);
     }
-    /* Always-on minimal attribution. OSM and CARTO usage policies require
-       attribution; styling makes it small and low-contrast so it doesn't fight
-       the data. Hovers up to full opacity for users who want to click through. */
-    .leaflet-control-attribution {
-      background: var(--jv-legend-bg) !important;
-      color: var(--secondary-text-color, #666) !important;
-      font-size: 8px !important;
-      padding: 0 4px !important;
-      line-height: 14px !important;
-      opacity: 0.4;
-      transition: opacity 150ms ease;
+    /* The raster tiles have no dark variant. Home Assistant darkens its own
+       raster map with this filter, which it defines for dark themes only. */
+    .tv-map-auto .leaflet-tile-pane .leaflet-tile {
+      filter: var(--map-filter, none);
     }
-    .leaflet-control-attribution:hover {
-      opacity: 0.9;
+    /* OSM asks for a credit that is readable without hovering. */
+    .leaflet-container .leaflet-control-attribution {
+      background: color-mix(in srgb, var(--jv-leaflet-control-bg) 85%, transparent);
+      color: var(--jv-leaflet-control-fg);
+      font-size: 10px;
+      padding: 0 5px;
+      line-height: 16px;
     }
-    .leaflet-control-attribution a {
-      color: var(--primary-color, #03a9f4) !important;
+    .leaflet-container .leaflet-control-attribution a {
+      color: inherit;
+      text-decoration: underline;
     }
     .tv-title {
       font-weight: 500;
@@ -1088,6 +1068,8 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
     .tv-map {
       width: 100%;
       height: 100%;
+      /* Leaflet's own light grey would flash in a dark theme. */
+      background: var(--jv-tile-bg);
     }
     .tv-legend {
       position: absolute;
