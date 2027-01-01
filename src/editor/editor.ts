@@ -99,6 +99,16 @@ const STAT_PICKER_SCHEMA: Schema = [
 /** Source keys owned by the route-preset control, not the source ha-form. */
 const PRESET_MANAGED_KEYS = ["route_service", "route_service_data"] as const;
 
+/** Row indices in `set` after row `i` was removed. */
+function afterRemove(set: Set<number>, i: number): Set<number> {
+  return new Set([...set].filter((x) => x !== i).map((x) => (x > i ? x - 1 : x)));
+}
+
+/** Row indices in `set` after rows `i` and `j` changed places. */
+function afterSwap(set: Set<number>, i: number, j: number): Set<number> {
+  return new Set([...set].map((x) => (x === i ? j : x === j ? i : x)));
+}
+
 type SectionPath =
   | "top"
   | "pagination"
@@ -118,6 +128,11 @@ export class JourneyViewerCardEditor
    *  while the service is empty, without stamping a placeholder into config.
    *  Index-keyed to match the rest of the source UI; remapped on move/remove. */
   @state() private _customRouteRows = new Set<number>();
+
+  /** Stat rows switched to "Custom path…". The picker is derived from the
+   *  path, so a path that happens to match a known stat would close the
+   *  fields while the user is still typing. Same bookkeeping as above. */
+  @state() private _customStatRows = new Set<number>();
 
   override connectedCallback(): void {
     super.connectedCallback();
@@ -145,6 +160,11 @@ export class JourneyViewerCardEditor
   ): CardConfig {
     // Strip nullish / empty keys so we don't bloat the YAML with `: null`.
     const clean = this._stripEmpty(patch);
+    // A cleared field arrives empty: remove the stored value too.
+    const dropCleared = (o: Record<string, unknown>): Record<string, unknown> => {
+      for (const k of Object.keys(patch)) if (!(k in clean)) delete o[k];
+      return o;
+    };
     // Defaults are bound into the form data (SECTION_DEFAULTS) so sliders /
     // toggles show reality; delete default-equal keys from the merged section
     // or every edit would persist the whole default set into the YAML (and
@@ -165,13 +185,15 @@ export class JourneyViewerCardEditor
     const cfg = config as Record<string, unknown>;
     let result: Record<string, unknown>;
     if (path === "top") {
-      result = { ...cfg, ...clean };
+      result = dropCleared(dropDefaults({ ...cfg, ...clean }));
     } else if (path === "map.polyline") {
       const map = { ...((cfg.map as Record<string, unknown>) ?? {}) };
-      const polyline = dropDefaults({
-        ...((map.polyline as Record<string, unknown>) ?? {}),
-        ...clean,
-      });
+      const polyline = dropCleared(
+        dropDefaults({
+          ...((map.polyline as Record<string, unknown>) ?? {}),
+          ...clean,
+        }),
+      );
       // Sections reduced to all-defaults leave `map: {}` / `polyline: {}`
       // husks in the YAML — prune them.
       if (Object.keys(polyline).length) map.polyline = polyline;
@@ -179,10 +201,12 @@ export class JourneyViewerCardEditor
       result = { ...cfg, map };
       if (!Object.keys(map).length) delete result.map;
     } else {
-      const section = dropDefaults({
-        ...((cfg[path] as Record<string, unknown>) ?? {}),
-        ...clean,
-      });
+      const section = dropCleared(
+        dropDefaults({
+          ...((cfg[path] as Record<string, unknown>) ?? {}),
+          ...clean,
+        }),
+      );
       result = { ...cfg };
       if (Object.keys(section).length) result[path] = section;
       else delete result[path];
@@ -463,13 +487,7 @@ export class JourneyViewerCardEditor
   private _removeSource(i: number): void {
     if (!this._config) return;
     const sources = (this._config.sources ?? []).filter((_, j) => j !== i);
-    // Drop the removed row's custom flag and shift indices above it down.
-    const custom = new Set<number>();
-    for (const x of this._customRouteRows) {
-      if (x < i) custom.add(x);
-      else if (x > i) custom.add(x - 1);
-    }
-    this._customRouteRows = custom;
+    this._customRouteRows = afterRemove(this._customRouteRows, i);
     this._updateSources(sources);
   }
 
@@ -479,15 +497,7 @@ export class JourneyViewerCardEditor
     const j = i + dir;
     if (j < 0 || j >= sources.length) return;
     [sources[i], sources[j]] = [sources[j], sources[i]];
-    // Swap the two rows' custom flags to follow the moved sources.
-    const hadI = this._customRouteRows.has(i);
-    const hadJ = this._customRouteRows.has(j);
-    const custom = new Set(this._customRouteRows);
-    custom.delete(i);
-    custom.delete(j);
-    if (hadJ) custom.add(i);
-    if (hadI) custom.add(j);
-    this._customRouteRows = custom;
+    this._customRouteRows = afterSwap(this._customRouteRows, i, j);
     this._updateSources(sources);
   }
 
@@ -512,7 +522,9 @@ export class JourneyViewerCardEditor
   }
 
   private _renderRowCard(row: StatsRow, i: number, total: number) {
-    const entry = findCatalogueEntry(row.key, row.ratio_of);
+    const statId = this._customStatRows.has(i)
+      ? "__custom__"
+      : findCatalogueEntry(row.key, row.ratio_of).id;
     return html`
       <div class="jve-row">
         <div class="jve-row-head">
@@ -546,12 +558,12 @@ export class JourneyViewerCardEditor
         </div>
         <ha-form
           .hass=${this.hass}
-          .data=${{ stat_id: entry.id }}
+          .data=${{ stat_id: statId }}
           .schema=${STAT_PICKER_SCHEMA}
           .computeLabel=${this._computeLabel}
           @value-changed=${(ev: CustomEvent) => this._onRowStatChange(i, ev)}
         ></ha-form>
-        ${entry.id === "__custom__"
+        ${statId === "__custom__"
           ? html`<ha-form
               .hass=${this.hass}
               .data=${{ key: row.key ?? "", ratio_of: row.ratio_of ?? "" }}
@@ -684,7 +696,7 @@ export class JourneyViewerCardEditor
     const row = rows[rowI];
     const thresholds = [...(row.thresholds ?? [])];
     const last = thresholds[thresholds.length - 1];
-    thresholds.push({ value: last ? last.value + 1 : 0 });
+    thresholds.push({ value: (last?.value ?? -1) + 1 });
     rows[rowI] = { ...row, thresholds };
     this._updateRows(rows);
   }
@@ -757,7 +769,8 @@ export class JourneyViewerCardEditor
     const rows = [...(this._config.stats_grid?.rows ?? [])];
     const row = rows[i];
     const trend = this._stripEmpty(next as Record<string, unknown>);
-    rows[i] = Object.keys(trend).length
+    // Switches that are all off again mean no trend.
+    rows[i] = Object.values(trend).some((v) => v !== false)
       ? { ...row, trend: trend as TrendConfig }
       : (() => {
           const { trend: _omit, ...rest } = row;
@@ -777,20 +790,22 @@ export class JourneyViewerCardEditor
     if (!next.stat_id) return;
     const entry = STAT_CATALOGUE.find((e) => e.id === next.stat_id);
     if (!entry) return;
+    const custom = new Set(this._customStatRows);
+    if (entry.id === "__custom__") {
+      // Only opens the path fields; the row keeps what it has.
+      this._customStatRows = custom.add(i);
+      return;
+    }
+    custom.delete(i);
+    this._customStatRows = custom;
     const rows = [...(this._config.stats_grid?.rows ?? [])];
     const existing = rows[i] ?? { label: "" };
     const stamped: StatsRow = { ...existing };
     const prev = findCatalogueEntry(existing.key, existing.ratio_of);
 
-    if (entry.id === "__custom__") {
-      // Don't overwrite key/ratio_of when switching TO custom — keep what's
-      // already there so the user can edit. Just clear any fixed catalogue
-      // mapping.
-    } else {
-      stamped.key = entry.key;
-      if (entry.ratio_of) stamped.ratio_of = entry.ratio_of;
-      else delete stamped.ratio_of;
-    }
+    stamped.key = entry.key;
+    if (entry.ratio_of) stamped.ratio_of = entry.ratio_of;
+    else delete stamped.ratio_of;
 
     // A field is "untouched" when empty OR still carrying the previous
     // entry's default — either way the user hasn't customised it.
@@ -820,14 +835,12 @@ export class JourneyViewerCardEditor
     const rows = [...(this._config.stats_grid?.rows ?? [])];
     const existing = rows[i] ?? ({ label: "" } as StatsRow);
     const merged = { ...existing, ...this._stripEmpty(next) } as StatsRow;
-    // _stripEmpty drops cleared fields. Make sure cleared decimals/icon
-    // actually delete from the row instead of keeping the old value.
-    // (All four keys are optional on StatsRow, so `delete` is well-typed.)
-    for (const k of ["icon", "format", "decimals", "ratio_of"] as const) {
-      if (next[k] === "" || next[k] === null || next[k] === undefined) {
-        delete merged[k];
-      }
+    // Remove what was cleared. Several forms share this handler, each with a
+    // subset of the keys: a key the form does not carry was not cleared.
+    for (const [k, v] of Object.entries(next)) {
+      if (v === "" || v == null) delete (merged as unknown as Record<string, unknown>)[k];
     }
+    merged.label ??= "";
     rows[i] = merged;
     this._updateRows(rows);
   };
@@ -849,6 +862,7 @@ export class JourneyViewerCardEditor
   private _removeRow(i: number): void {
     if (!this._config) return;
     const rows = (this._config.stats_grid?.rows ?? []).filter((_, j) => j !== i);
+    this._customStatRows = afterRemove(this._customStatRows, i);
     this._updateRows(rows);
   }
 
@@ -858,6 +872,7 @@ export class JourneyViewerCardEditor
     const j = i + dir;
     if (j < 0 || j >= rows.length) return;
     [rows[i], rows[j]] = [rows[j], rows[i]];
+    this._customStatRows = afterSwap(this._customStatRows, i, j);
     this._updateRows(rows);
   }
 

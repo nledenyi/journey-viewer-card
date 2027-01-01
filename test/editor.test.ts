@@ -83,17 +83,23 @@ describe("section forms", () => {
     form("height", "gestures").change("height", 280);
     expect(last).not.toHaveProperty("map");
   });
-  it.fails("clearing the title removes it", async () => {
+  it("replaces a retired tile provider on the next map edit", async () => {
+    await mount(base({ map: { tile_provider: "carto-positron", height: 200 } }));
+    expect(form("height", "gestures").data.tile_provider).toBe("auto");
+    form("height", "gestures").change("height", 220);
+    expect(last!.map).toEqual({ height: 220 });
+  });
+  it("clearing the title removes it", async () => {
     await mount(base({ title: "Trips" }));
     form("title", "order").change("title", undefined);
     expect(last).not.toHaveProperty("title");
   });
-  it.fails("clearing the label template removes it", async () => {
+  it("clearing the label template removes it", async () => {
     await mount(base({ label: { template: "{distance}" } }));
     form("template").change("template", undefined);
     expect(last?.label?.template).toBeUndefined();
   });
-  it.fails("clearing an empty-state text removes it", async () => {
+  it("clearing an empty-state text removes it", async () => {
     await mount(base({ empty_state: { title: "Nothing", body: "x" } }));
     form("title", "body").change("title", undefined);
     expect(last?.empty_state?.title).toBeUndefined();
@@ -131,27 +137,54 @@ describe("stat rows", () => {
     form("label", "decimals").change("label", "EV");
     expect(last!.stats_grid.tile_bg_alpha).toBe(0.5);
   });
-  it.fails("renaming a ratio row keeps ratio_of", async () => {
+  it("renaming a ratio row keeps ratio_of", async () => {
     await mount(base({ stats_grid: { rows: [{ ...ratio }] } }));
     form("label", "decimals").change("label", "EV share");
     expect(last!.stats_grid.rows[0]).toEqual({ ...ratio, label: "EV share" });
   });
-  it.fails("changing the colour target keeps icon, format, decimals, ratio_of", async () => {
+  it("changing the colour target keeps icon, format, decimals, ratio_of", async () => {
     await mount(base({ stats_grid: { rows: [{ ...ratio }] } }));
     form("color_target", "color_mode").change("color_target", "tile");
     expect(last!.stats_grid.rows[0]).toMatchObject({ ...ratio, color_target: "tile" });
   });
-  it.fails("editing a custom path keeps icon, format, decimals", async () => {
+  it("editing a custom path keeps icon, format, decimals", async () => {
     const row = { key: "stats.x", label: "X", format: "{v} W", icon: "mdi:flash", decimals: 0 };
     await mount(base({ stats_grid: { rows: [row] } }));
     form("key", "ratio_of").change("key", "stats.y");
     expect(last!.stats_grid.rows[0]).toEqual({ ...row, key: "stats.y" });
   });
-  it.fails("picking Custom path opens the path fields", async () => {
+  it("picking Custom path opens the path fields", async () => {
     await mount(base({ stats_grid: { rows: [{ key: "stats.distance_m", label: "Distance", format: "km" }] } }));
     form("stat_id").change("stat_id", "__custom__");
     await el.updateComplete;
     expect(() => form("key", "ratio_of")).not.toThrow();
+  });
+  it("keeps the path fields open while the path matches a known stat", async () => {
+    await mount(base({ stats_grid: { rows: [
+      { key: "stats.distance_m", label: "Distance", format: "km" },
+      { key: "stats.duration_s", label: "Duration", format: "duration" },
+    ] } }));
+    form("stat_id").change("stat_id", "__custom__");
+    await el.updateComplete;
+    form("key", "ratio_of").change("ratio_of", "stats.duration_s");
+    await el.updateComplete;
+    form("key", "ratio_of").change("ratio_of", undefined);
+    await el.updateComplete;
+    expect(form("key", "ratio_of").data.key).toBe("stats.distance_m");
+    // The flag follows its row.
+    el._moveRow(0, 1);
+    await el.updateComplete;
+    expect(form("key", "ratio_of").data.key).toBe("stats.distance_m");
+    el._removeRow(1);
+    await el.updateComplete;
+    expect(() => form("key", "ratio_of")).toThrow();
+  });
+  it("clears a label and an icon", async () => {
+    await mount(base({ stats_grid: { rows: [{ ...ratio }] } }));
+    form("label", "decimals").change("label", "");
+    expect(last!.stats_grid.rows[0].label).toBe("");
+    form("label", "decimals").change("icon", undefined);
+    expect(last!.stats_grid.rows[0]).not.toHaveProperty("icon");
   });
   it("re-seeds untouched fields when another stat is picked", async () => {
     await mount(base({ stats_grid: { rows: [{ key: "stats.distance_m", label: "Distance", format: "km" }] } }));
@@ -162,12 +195,14 @@ describe("stat rows", () => {
       format: "duration",
     });
   });
-  it.fails("a number typed in the bar max field is stored as a number", async () => {
+  // Kept as typed: turning "1." into 1 on every key press makes 1.5 impossible
+  // to type. resolveMax() reads the number.
+  it("a number typed in the bar max field is kept as typed", async () => {
     await mount(base({ stats_grid: { rows: [{ key: "scores.global", label: "Score" }] } }));
-    form("max", "track").change("max", "100");
-    expect(last!.stats_grid.rows[0].bar.max).toBe(100);
+    form("max", "track").change("max", "1.");
+    expect(last!.stats_grid.rows[0].bar.max).toBe("1.");
   });
-  it.fails("switching the trend delta on and off again leaves no trend", async () => {
+  it("switching the trend delta on and off again leaves no trend", async () => {
     await mount(base({ stats_grid: { rows: [{ key: "scores.global", label: "Score" }] } }));
     form("show_delta", "invert").change("show_delta", true);
     await el.updateComplete;

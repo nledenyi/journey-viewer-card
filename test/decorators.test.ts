@@ -40,7 +40,7 @@ describe("gradientColor", () => {
     );
     expect(gradientColor(200, LADDER)).toBe("green");
   });
-  it.fails("gives no colour to a non-numeric value", () =>
+  it("gives no colour to a non-numeric value", () =>
     expect(gradientColor(Number.NaN, LADDER)).toBeUndefined());
 });
 
@@ -53,7 +53,7 @@ describe("bar", () => {
     expect(resolveMax(undefined, trip)).toBeUndefined();
   });
   // The editor's field is a text selector, so a typed 100 is stored as "100".
-  it.fails("resolves a numeric string", () =>
+  it("resolves a numeric string", () =>
     expect(resolveMax("100", trip)).toBe(100));
   it("clamps the percentage", () => {
     expect(barPct(50, 200)).toBe(25);
@@ -86,6 +86,6 @@ describe("computeTrend", () => {
     expect(computeTrend(null, 5, false)).toBeUndefined();
     expect(computeTrend(5, undefined, false)).toBeUndefined();
   });
-  it.fails("gives no trend for a non-numeric side", () =>
+  it("gives no trend for a non-numeric side", () =>
     expect(computeTrend(Number.NaN, 5, false)).toBeUndefined());
 });

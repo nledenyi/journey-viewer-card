@@ -26,7 +26,7 @@ export function gradientColor(
   value: number | null | undefined,
   thresholds: Threshold[] | undefined,
 ): string | undefined {
-  if (value == null || !thresholds?.length) return undefined;
+  if (value == null || Number.isNaN(value) || !thresholds?.length) return undefined;
   // Find the lower (last threshold whose value <= value) and the upper
   // (first threshold whose value > value).
   let lower: Threshold | undefined;
@@ -56,6 +56,8 @@ export function resolveMax(
 ): number | undefined {
   if (max == null) return undefined;
   if (typeof max === "number") return max;
+  // The editor's field is free text, so a typed 100 arrives as "100".
+  if (max.trim() !== "" && Number.isFinite(Number(max))) return Number(max);
   const v = getByPath(trip, max);
   return typeof v === "number" ? v : undefined;
 }
@@ -83,6 +85,7 @@ export function computeTrend(
 ): TrendInfo | undefined {
   if (current == null || previous == null) return undefined;
   const delta = current - previous;
+  if (!Number.isFinite(delta)) return undefined;
   const direction = delta > 0 ? "up" : delta < 0 ? "down" : "flat";
   const sentiment =
     direction === "flat"
