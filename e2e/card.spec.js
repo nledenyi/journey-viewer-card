@@ -41,7 +41,7 @@ test.afterEach(() => expect(problems).toEqual([]));
 
 async function open(page, title) {
   await page.goto("/e2e-cards/cards");
-  const card = page.locator("journey-viewer-card").filter({ hasText: title });
+  const card = page.locator("journey-viewer-card").filter({ has: page.getByText(title, { exact: true }) });
   await expect(card.locator("path.leaflet-interactive").first()).toBeAttached({ timeout: 30_000 });
   await card.scrollIntoViewIfNeeded();
   return card;
