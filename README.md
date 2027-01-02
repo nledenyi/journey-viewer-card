@@ -35,44 +35,45 @@ A Home Assistant dashboard card that shows your trips one at a time: the route o
 
 Use the button, or:
 
-1. Go to *Settings > Marketplace* and search for **Journey Viewer Card**.
-2. Open it and select *Install*.
-3. Reload the page in your browser.
+1. Go to *Settings > Marketplace*. On your first visit, read and accept the notice.
+2. Search for **Journey Viewer Card**, open it and select *Install*. Confirm with *Install*.
+3. Select *Reload* when Home Assistant offers it, or reload the page yourself.
 
 On Home Assistant 2026.10 and older there is no Marketplace. Search for the card in [HACS](https://hacs.xyz) instead and select *Download*. The button works there too.
 
-To install it by hand, copy `dist/journey-viewer-card.js` to `/config/www/community/journey-viewer-card/` and add `/local/community/journey-viewer-card/journey-viewer-card.js` as a JavaScript module under *Settings > Dashboards > three-dot menu > Resources*.
+To install it by hand, copy `dist/journey-viewer-card.js` to `/config/www/community/journey-viewer-card/` and add `/local/community/journey-viewer-card/journey-viewer-card.js` as a JavaScript module under *Settings > Dashboards > three-dot menu > Resources*. If you had to create the `www` folder, restart Home Assistant.
 <!-- ha-marketplace:exclude-end -->
 
-The card needs data, so continue with the steps for your source.
+The card needs data. Continue with [Toyota](#toyota-step-by-step) or [Strava](#strava-step-by-step). If you already have a sensor with trips, go to [Add the card](#add-the-card).
 
 ## Toyota, step by step
 
 You need a car that shows its trips in the MyToyota app, and the email and password you use there. This works in Europe only.
 
-1. Install **Toyota EU community integration** from *Settings > Marketplace* (or HACS). Restart Home Assistant if it asks for it.
-2. Go to *Settings > Devices & services > Add integration*, search for **Toyota**, and log in.
-3. Open the integration and select the gear icon (*Configure*). Set **Recent trips to keep in cache** to 10, or up to 20. It starts at 1, and then the card has only one trip to show.
+1. Go to *Settings > Marketplace*, search for **Toyota EU community integration**, and install it. On Home Assistant 2026.10 and older, use HACS and restart Home Assistant afterwards.
+2. A login form opens. Choose Toyota or Lexus and log in. If no form opens, go to *Settings > Devices & services > Add integration* and search for **Toyota**.
+3. Go to *Settings > Devices & services > Toyota EU community integration* and select the gear icon. Set **Recent trips to keep in cache** to 10, or up to 20, and select *Submit*. It starts at 1, and then the card has only one trip to show.
 4. Open your car's device and press **Refresh recent trips**. After a moment, *Recent trips* on the same page shows how many trips there are.
 5. [Add the card](#add-the-card). The sensor is `sensor.<your car>_recent_trips`.
 
-New trips appear by themselves after a drive.
-
-Toyota gives no position for acceleration and braking events at the moment, so `markers.behaviours` shows nothing.
+New trips appear by themselves some minutes after a drive, as long as **Refresh vehicle status remotely** is on in the same settings. Trips without GPS do not appear.
 
 ## Strava, step by step
 
 You need:
 
-- A paid Strava subscription. Strava has asked for one [since June 2026](https://communityhub.strava.com/insider-journal-9/an-update-to-our-developer-program-13428) before other programs can read your activities.
-- A Home Assistant that can be reached from the internet, for example through Home Assistant Cloud. Strava sends new activities to it.
+- A paid Strava subscription. Since June 2026 [Strava requires one](https://communityhub.strava.com/insider-journal-9/an-update-to-our-developer-program-13428) for the application you create in step 1.
+- A Home Assistant with an internet address, for example through Home Assistant Link (formerly Home Assistant Cloud, also paid). Strava sends new activities to it. Without one, the setup stops with a message about a public URL.
+- Home Assistant 2026.12.2 or newer.
 
 1. Go to [strava.com/settings/api](https://www.strava.com/settings/api) and create an application. Set **Authorization Callback Domain** to `my.home-assistant.io`. The other fields are up to you. Keep the page open, you need the *Client ID* and *Client Secret*.
-2. Install **Strava (Unofficial)** from *Settings > Marketplace* (or HACS). Restart Home Assistant if it asks for it.
-3. Go to *Settings > Devices & services > Add integration*, search for **Strava**, and enter the ID and secret. Strava then asks for your permission. Leave all boxes ticked.
-4. Open the integration and select the gear icon (*Configure*). Do this even if you chose these settings in the previous step, because they are not taken over:
-   - **Activity Types to Track**: tick all the sports you do. Walks and hikes are off at first.
-   - **Number of Recent Activities**: set it to 10, the most it can do.
+2. In Home Assistant, go to *Settings > Marketplace*, search for **Strava (Unofficial)**, and install it.
+3. A form opens. If not, go to *Settings > Devices & services > Add integration* and search for **Strava**. Fill in `client_id` and `client_secret`, leave the rest as it is, and select *Submit*. Allow access at Strava with all boxes ticked. If a page then asks to link the account to Home Assistant, confirm it.
+4. Go to *Settings > Devices & services > Strava (Unofficial)* and select the gear icon:
+   - **Activity Types to Track**: only Run, Ride and Swim are on at first. Tick every other type you use, such as Walk, Hike, TrailRun or GravelRide.
+   - **Number of Recent Activities**: drag the slider all the way to the right. That is 10, the maximum.
+
+   Then select *Submit*. These two settings count only here, not in the form of step 3.
 5. [Add the card](#add-the-card). The sensor is `sensor.recent_activity`. The card finds the other activities by itself.
 
 New activities appear a little after you save them in Strava.
@@ -83,15 +84,17 @@ This was tested with ha_strava 4.6.14 and made-up activities, not yet with a rea
 
 ## Add the card
 
-1. Open one of your own dashboards and select the pencil. If there is no pencil, open the three-dot menu and select *Edit dashboard*.
-2. Select the **+** where the card should go, and then the **By card** tab.
-3. Search for **Journey Viewer** and select it. It already shows your latest trip if it found a suitable sensor. If the card is not in the list, reload the page.
-4. Under *Sources*, check that *Entity* is the sensor you want.
-5. Under *Stats grid rows*, add the values you want to see. Then save.
+1. Open a dashboard of your own. The built-in *Overview* cannot hold the card. If you have no other, go to *Settings > Dashboards > Add dashboard > New dashboard from scratch*, give it a title and select *Create*. Then open it from the sidebar.
+2. Select the pencil. If there is none, open the three-dot menu and select *Edit dashboard*.
+3. Select the **+** in a dashed box inside a section, and then the **By card** tab.
+4. Search for **Journey Viewer** and select it. If it found your sensor, it already shows your latest trip. If the card is not in the list, reload the page.
+5. Under *Sources*, check that *Entity* is the sensor you want.
+6. Under *Stats grid rows*, select *+ Add row* and pick a value under *Stat*. For sports, try *Pace*, *Elevation gain* and *Avg heart rate*.
+7. Select *Save*, and then *Done* at the top.
 
-The automatic *Overview* dashboard cannot hold the card. If that is the only one you have, create a dashboard under *Settings > Dashboards* first.
+You are finished when you can page through your trips with the arrows on the card.
 
-For Strava, pace, climb and heart rate are good choices. In YAML:
+If you prefer to paste the whole card, select *Show code editor* in step 5 and replace everything there. An example for Strava:
 
 ```yaml
 type: custom:journey-viewer-card
@@ -161,7 +164,7 @@ map:
   markers:
     start: { color: "#2a9d8f" }
     end: { color: "#e63946" }
-    behaviours:
+    behaviours:                 # nothing to show for Toyota at the moment
       enabled: false
       style:
         good: { color: "#2a9d8f", radius: 5 }
@@ -392,7 +395,7 @@ Vite passes `/ha-api` on to your Home Assistant and adds the token on the server
 
 ### Exporting your Strava history
 
-`scripts/strava-fixture.py` downloads your whole Strava history and writes it to a JSON file in the [format above](#data-contract). You can then feed that file to the card through a template sensor. The script needs Python and nothing else.
+`scripts/strava-fixture.py` downloads your whole Strava history and writes it to a JSON file in the [format above](#data-contract). The card does not read files, so you then need a sensor that loads the file and has the list in its `trips` attribute, for example a command line sensor. The script needs Python and nothing else, and a Strava subscription like the integration.
 
 ```sh
 ./scripts/strava-fixture.py --since 2019-01-01 --detailed --out my-trips.json
