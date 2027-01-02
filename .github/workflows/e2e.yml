@@ -1,0 +1,49 @@
+name: Browser checks
+
+# The card in a real Home Assistant, see e2e/README.md. Also called by weekly.yml
+# with the beta. No schedule here, for the reason given in validate.yml.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      versions:
+        description: JSON list of stable, beta or version numbers
+        default: '["stable"]'
+  workflow_call:
+    inputs:
+      versions:
+        type: string
+        default: '["stable"]'
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: Home Assistant ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ${{ fromJSON(inputs.versions || '["stable"]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: "**/package-lock.json"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: npm ci && npm run build
+      - run: npm ci && npx playwright install --with-deps chromium webkit
+        working-directory: e2e
+      - run: e2e/run.sh ${{ matrix.version }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: report-${{ matrix.version }}
+          path: |
+            e2e/playwright-report
+            /tmp/tmp.*/ha/ha.log

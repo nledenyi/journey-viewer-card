@@ -33,3 +33,7 @@ docs/hero/trips.json
 # logs
 *.log
 npm-debug.log*
+
+# browser checks
+e2e/test-results/
+e2e/playwright-report/

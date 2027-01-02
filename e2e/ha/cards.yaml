@@ -1,0 +1,43 @@
+title: Cards
+views:
+  - title: Cards
+    path: cards
+    type: sections
+    sections:
+      - type: grid
+        cards:
+          - type: custom:journey-viewer-card
+            title: Car
+            sources:
+              - name: Car
+                entity: sensor.demo_recent_trips
+                route_service: e2e_demo.get_trip_route
+                route_service_data: { trip_id: $trip_id }
+            map: { polyline: { color_by: ev } }
+            stats_grid:
+              rows:
+                - { key: stats.distance_m, label: Distance, format: distance }
+                - { key: scores.global, label: Score, format: "{v} / 100", trend: { show_delta: true } }
+      - type: grid
+        cards:
+          - type: custom:journey-viewer-card
+            title: Miles
+            units: imperial
+            sources:
+              - name: Car
+                entity: sensor.demo_recent_trips
+                route_service: e2e_demo.get_trip_route
+                route_service_data: { trip_id: $trip_id }
+            stats_grid:
+              rows:
+                - { key: stats.distance_m, label: Distance, format: distance }
+      - type: grid
+        cards:
+          - type: custom:journey-viewer-card
+            title: Strava
+            sources: [{ name: Strava, entity: sensor.recent_activity }]
+            label: { template: "{label}" }
+            stats_grid:
+              rows:
+                - { key: stats.distance_m, label: Distance, format: distance }
+                - { key: stats.pace_s_per_km, label: Pace, format: pace }

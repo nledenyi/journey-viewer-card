@@ -1,0 +1,10 @@
+{
+  "domain": "e2e_demo",
+  "name": "E2E demo",
+  "version": "0.0.1",
+  "codeowners": [],
+  "documentation": "https://github.com/nledenyi/journey-viewer-card",
+  "iot_class": "calculated",
+  "dependencies": ["http"],
+  "requirements": []
+}

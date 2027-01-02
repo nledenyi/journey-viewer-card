@@ -1,6 +1,7 @@
 name: Weekly
 
 on:
+  workflow_dispatch:
   schedule:
     - cron: "0 4 * * 1"
 
@@ -10,3 +11,8 @@ permissions:
 jobs:
   validate:
     uses: ./.github/workflows/validate.yml
+  # Finds out about changes in Home Assistant and ha_strava before the users do.
+  e2e:
+    uses: ./.github/workflows/e2e.yml
+    with:
+      versions: '["stable", "beta"]'

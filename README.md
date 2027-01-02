@@ -391,6 +391,8 @@ npm run dev                    # http://localhost:5173
 
 Vite passes `/ha-api` on to your Home Assistant and adds the token on the server side, so it never reaches the browser. The preview reads `sensor.rav4_recent_trips`; change that in `dev/main.ts`. Without the two variables you see the empty state.
 
+`e2e/run.sh` checks the built card in a real Home Assistant, see [e2e/README.md](e2e/README.md).
+
 `docs/hero/make.sh` makes the pictures at the top of this page with a throwaway Home Assistant.
 
 ### Exporting your Strava history

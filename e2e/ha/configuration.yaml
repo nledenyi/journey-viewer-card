@@ -1,0 +1,23 @@
+homeassistant:
+  name: E2E
+  unit_system: metric
+  time_zone: Europe/Madrid
+  country: ES
+  language: en
+  latitude: 43.32
+  longitude: -1.98
+  external_url: http://localhost:18700
+http:
+  server_host: 127.0.0.1
+  server_port: 18700
+frontend:
+config:
+my:
+lovelace:
+  resource_mode: yaml
+  resources:
+    - { url: /local/journey-viewer-card.js, type: module }
+  dashboards:
+    e2e-cards: { mode: yaml, title: Cards, filename: cards.yaml }
+e2e_demo:
+logger: { default: warning }
