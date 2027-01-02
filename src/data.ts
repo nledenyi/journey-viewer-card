@@ -1,5 +1,6 @@
 /** Pulling trips from a hass object's source entities, plus shape helpers. */
 
+import { isStrava, stravaTrips, type StravaHass } from "./strava.js";
 import type { SourceConfig, Trip } from "./types.js";
 
 /** Take a fixture or hass-attribute payload and extract the trips array. */
@@ -23,6 +24,10 @@ export function normalizeFromHass(
     if (!src.entity) continue;
     const ent = hass.states[src.entity];
     if (!ent?.attributes) continue;
+    if (!("trips" in ent.attributes) && isStrava(hass, src.entity)) {
+      out.push(...stravaTrips(hass as StravaHass, src.entity));
+      continue;
+    }
     const trips = collectTrips(ent.attributes.trips);
     for (const t of trips)
       if (t && typeof t === "object") out.push({ ...t, source: t.source ?? src.name, source_entity: src.entity });

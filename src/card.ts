@@ -16,6 +16,7 @@ import {
   type FormatContext,
 } from "./format.js";
 import { getByPath } from "./lookup.js";
+import { findStrava, isActivity, isStrava, stravaSensors, type StravaHass } from "./strava.js";
 import {
   normalizeFromHass,
   previousTrip,
@@ -36,7 +37,7 @@ import { MAP_DEFAULTS, PAGINATION_DEFAULTS } from "./defaults.js";
 import { STAT_CATALOGUE } from "./editor/stat-catalogue.js";
 
 /** Bumped on each release; shown in the browser console. */
-const CARD_VERSION = "0.3.0";
+const CARD_VERSION = "0.4.0";
 
 /** Layout constants used by getCardSize() to estimate a stable Lovelace size. */
 const CARD_HEADER_HEIGHT_PX = 60;
@@ -52,6 +53,11 @@ function entityRegistry(
 }
 const deviceId = (hass: HomeAssistant, entity: string): string | undefined =>
   entityRegistry(hass)?.[entity]?.device_id;
+
+const hasTrips = (hass: HomeAssistant | undefined, entity: string): boolean => {
+  const trips: unknown = hass?.states[entity]?.attributes.trips;
+  return Array.isArray(trips) && trips.length > 0;
+};
 
 /** Watch only what the card shows, not the whole hass tree. */
 function relevantEntitiesChanged(
@@ -147,7 +153,14 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
     return document.createElement("journey-viewer-card-editor");
   }
 
-  static getStubConfig(): Partial<CardConfig> {
+  /** `hass` is there when the card is added from the card picker. */
+  static getStubConfig(hass?: HomeAssistant): Partial<CardConfig> {
+    const entity = Object.keys(hass?.states ?? {}).find((id) => hasTrips(hass, id));
+    return JourneyViewerCard.newConfig(entity ?? (hass && findStrava(hass)));
+  }
+
+  /** What a new card starts with. */
+  static newConfig(entity?: string): Partial<CardConfig> {
     // Seed the two universal stats so a fresh card isn't map-only. Stamped
     // from the editor catalogue so the seeded rows can't drift from what the
     // stat picker would stamp (single-file bundle; the import costs nothing).
@@ -161,7 +174,7 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
     });
     return {
       type: "custom:journey-viewer-card",
-      sources: [{ name: "Journeys", entity: "" }],
+      sources: [{ name: "Journeys", entity: entity ?? "" }],
       stats_grid: { rows },
     };
   }
@@ -241,12 +254,26 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
     if (changed.size === 1 && changed.has("hass")) {
       if (calendarDay(new Date(), this.fmt) !== this.renderedDay) return true;
       const oldHass = changed.get("hass") as HomeAssistant | undefined;
-      const entityIds = (this.config.sources ?? [])
-        .map((s) => s.entity)
-        .filter((e): e is string => !!e);
-      return relevantEntitiesChanged(oldHass, this.hass, entityIds);
+      return relevantEntitiesChanged(oldHass, this.hass, this.watchedEntities());
     }
     return true;
+  }
+
+  private watched?: { config: unknown; entities: unknown; devices: unknown; ids: string[] };
+
+  /** The source entities. For Strava also the sensors that belong to them,
+   *  looked up again only when the registries change. */
+  private watchedEntities(): string[] {
+    const hass = this.hass as unknown as StravaHass;
+    const { entities, devices } = hass;
+    const w = this.watched;
+    if (w && w.config === this.config && w.entities === entities && w.devices === devices) return w.ids;
+    const ids = (this.config?.sources ?? []).flatMap(({ entity }) => {
+      if (!entity) return [];
+      return isStrava(hass, entity) ? [entity, ...stravaSensors(hass, entity).flat()] : [entity];
+    });
+    this.watched = { config: this.config, entities, devices, ids };
+    return ids;
   }
 
   protected override willUpdate(changed: PropertyValues): void {
@@ -567,7 +594,7 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
     const synthetic = {
       ...this.config,
       // More-info opens the sensor the trip on screen came from.
-      entity: this.currentTrip?.source_entity,
+      entity: this.currentTrip?.more_info_entity ?? this.currentTrip?.source_entity,
       tap_action: this.tapAction,
     };
     const event = new Event("hass-action", { bubbles: true, composed: true });
@@ -673,11 +700,12 @@ export class JourneyViewerCard extends LitElement implements LovelaceCard {
     const e = this.config?.empty_state ?? {};
     let title = e.title ?? "No trips";
     let body: unknown = e.body ?? "No trip data available.";
-    // Nor must a sensor of another kind, such as a single Strava activity.
+    // Nor must a sensor of another kind.
     const unsuitable = entities.find(
       (id) =>
         states?.[id] &&
         !["unavailable", "unknown"].includes(states[id].state) &&
+        !isStrava(this.hass, id) &&
         !Array.isArray(states[id].attributes.trips),
     );
     if (!entities.length) {
@@ -1273,6 +1301,11 @@ declare global {
       name: string;
       description: string;
       preview?: boolean;
+      documentationURL?: string;
+      getEntitySuggestion?: (
+        hass: HomeAssistant,
+        entity: string,
+      ) => { config: Record<string, unknown> } | null;
     }>;
   }
 }
@@ -1283,8 +1316,14 @@ if (!customElements.get("journey-viewer-card")) {
     type: "journey-viewer-card",
     name: "Journey Viewer",
     description:
-      "Your trips one at a time, on a map with stats. For ha_toyota, or any sensor with a list of trips.",
+      "Your trips one at a time, on a map with stats. For ha_toyota, ha_strava, or any sensor with a list of trips.",
     preview: true,
+    documentationURL: "https://github.com/nledenyi/journey-viewer-card#readme",
+    // Offers the card when one of its sensors is picked (By entity).
+    getEntitySuggestion: (hass, entity) =>
+      hasTrips(hass, entity) || isActivity((hass as unknown as StravaHass).states[entity])
+        ? { config: JourneyViewerCard.newConfig(entity) as Record<string, unknown> }
+        : null,
   });
   // HACS convention: emit a styled banner on first load so users can confirm
   // version + presence in DevTools console without poking around.

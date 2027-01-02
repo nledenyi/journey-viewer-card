@@ -1,7 +1,7 @@
 {
   "name": "journey-viewer-card",
-  "version": "0.3.0",
-  "description": "Home Assistant dashboard card that shows trips one at a time on a map, with stats. Works with ha_toyota, or any sensor with a list of trips.",
+  "version": "0.4.0",
+  "description": "Home Assistant dashboard card that shows trips one at a time on a map, with stats. Works with ha_toyota and ha_strava, or any sensor with a list of trips.",
   "type": "module",
   "main": "dist/journey-viewer-card.js",
   "scripts": {

@@ -299,7 +299,7 @@ export const SOURCE_PRESETS: SourcePreset[] = [
   },
   {
     id: "strava",
-    label: "Strava (ha_strava 4.3.1+)",
+    label: "Strava template sensor",
     route_service: "ha_strava.get_activity_route",
     route_service_data: { activity_id: "$trip_id" },
   },
@@ -366,7 +366,7 @@ export const EMPTY_STATE_SCHEMA: Schema = [
  *  keys equal to these before persisting, so the YAML stays minimal. Shared
  *  with the runtime via defaults.ts, so the two can't drift. */
 export const SECTION_DEFAULTS: Record<string, Record<string, unknown>> = {
-  top: { units: "auto" },
+  top: { order: "newest_first", units: "auto" },
   pagination: PAGINATION_DEFAULTS,
   map: MAP_DEFAULTS,
   "map.polyline": POLYLINE_DEFAULTS,

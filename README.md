@@ -11,13 +11,11 @@ A Home Assistant dashboard card that shows your trips one at a time: the route o
 
 ## What works with what
 
-The card needs a sensor with a list of trips in the [format below](#data-contract).
-
 | Source | Setup |
 |---|---|
-| Toyota ([ha_toyota](https://github.com/pytoyoda/ha_toyota) 3.0.0 or newer) | Works directly. See the [quick start](#toyota-quick-start). |
-| Strava ([ha_strava](https://github.com/craibo/ha_strava) 4.3.1 or newer) | Needs a template sensor that you write. ha_strava has one device per activity and no list of trips. It can supply the routes (see [route loading](#route-loading)). Not tested with a real Strava account. |
-| Anything else | Any template sensor, script or integration that builds the list. |
+| Toyota and Lexus in Europe, with [ha_toyota](https://github.com/pytoyoda/ha_toyota) | Works directly. Follow the [Toyota steps](#toyota-step-by-step). |
+| Strava, with [ha_strava](https://github.com/craibo/ha_strava) | Works directly. Follow the [Strava steps](#strava-step-by-step). Needs a paid Strava subscription. |
+| Anything else | You need a sensor with a list of trips in the [format below](#data-contract), for example a template sensor. |
 
 ## Features
 
@@ -32,25 +30,87 @@ The card needs a sensor with a list of trips in the [format below](#data-contrac
 
 ## Install
 
-The card is a custom repository for now.
+<!-- ha-marketplace:exclude-start -->
+[![Open this card in the Marketplace of your Home Assistant.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=nledenyi&repository=journey-viewer-card&category=plugin)
 
-[![Open this card in the Marketplace of your Home Assistant.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=nledenyi&repository=journey-viewer-card&category=plugin)
+Use the button, or:
 
-The Marketplace is part of Home Assistant since 2026.11, where it replaced HACS. Without the button: open the Marketplace, select *Add from link* in the upper-right corner, and enter `https://github.com/nledenyi/journey-viewer-card`. Custom repositories need a connected GitHub account; the Marketplace asks for it. Then install the card and reload the page.
+1. Go to *Settings > Marketplace* and search for **Journey Viewer Card**.
+2. Open it and select *Install*.
+3. Reload the page in your browser.
 
-On Home Assistant before 2026.11, go to [HACS](https://hacs.xyz), open the three-dot menu, choose *Custom repositories*, and add the same address with type *Dashboard*.
+On Home Assistant 2026.10 and older there is no Marketplace. Search for the card in [HACS](https://hacs.xyz) instead and select *Download*. The button works there too.
 
 To install it by hand, copy `dist/journey-viewer-card.js` to `/config/www/community/journey-viewer-card/` and add `/local/community/journey-viewer-card/journey-viewer-card.js` as a JavaScript module under *Settings > Dashboards > three-dot menu > Resources*.
+<!-- ha-marketplace:exclude-end -->
 
-## Toyota quick start
+The card needs data, so continue with the steps for your source.
 
-1. Install [ha_toyota](https://github.com/pytoyoda/ha_toyota) and set up your car.
-2. Open the options of the integration and raise **Recent trips to keep in cache** to 10 or more (up to 20). The default is 1, and then the card shows "1 / 1".
-3. Add the Journey Viewer card to a dashboard and pick `sensor.<your car>_recent_trips`.
+## Toyota, step by step
 
-The sensor fills up as you drive. To load older trips at once, run the action `toyota.refresh_recent_trips` with a `limit` of up to 50.
+You need a car that shows its trips in the MyToyota app, and the email and password you use there. This works in Europe only.
 
-Toyota does not give a position for acceleration and braking events at the moment, so `markers.behaviours` shows nothing for Toyota.
+1. Install **Toyota EU community integration** from *Settings > Marketplace* (or HACS). Restart Home Assistant if it asks for it.
+2. Go to *Settings > Devices & services > Add integration*, search for **Toyota**, and log in.
+3. Open the integration and select the gear icon (*Configure*). Set **Recent trips to keep in cache** to 10, or up to 20. It starts at 1, and then the card has only one trip to show.
+4. Open your car's device and press **Refresh recent trips**. After a moment, *Recent trips* on the same page shows how many trips there are.
+5. [Add the card](#add-the-card). The sensor is `sensor.<your car>_recent_trips`.
+
+New trips appear by themselves after a drive.
+
+Toyota gives no position for acceleration and braking events at the moment, so `markers.behaviours` shows nothing.
+
+## Strava, step by step
+
+You need:
+
+- A paid Strava subscription. Strava has asked for one [since June 2026](https://communityhub.strava.com/insider-journal-9/an-update-to-our-developer-program-13428) before other programs can read your activities.
+- A Home Assistant that can be reached from the internet, for example through Home Assistant Cloud. Strava sends new activities to it.
+
+1. Go to [strava.com/settings/api](https://www.strava.com/settings/api) and create an application. Set **Authorization Callback Domain** to `my.home-assistant.io`. The other fields are up to you. Keep the page open, you need the *Client ID* and *Client Secret*.
+2. Install **Strava (Unofficial)** from *Settings > Marketplace* (or HACS). Restart Home Assistant if it asks for it.
+3. Go to *Settings > Devices & services > Add integration*, search for **Strava**, and enter the ID and secret. Strava then asks for your permission. Leave all boxes ticked.
+4. Open the integration and select the gear icon (*Configure*). Do this even if you chose these settings in the previous step, because they are not taken over:
+   - **Activity Types to Track**: tick all the sports you do. Walks and hikes are off at first.
+   - **Number of Recent Activities**: set it to 10, the most it can do.
+5. [Add the card](#add-the-card). The sensor is `sensor.recent_activity`. The card finds the other activities by itself.
+
+New activities appear a little after you save them in Strava.
+
+If there is no line on the map, look at *Settings > Privacy Controls > Map Visibility* in Strava. A hidden map is hidden for Home Assistant too. Activities without GPS have no line either.
+
+This was tested with ha_strava 4.6.14 and made-up activities, not yet with a real Strava account. If something looks wrong, please [open an issue](https://github.com/nledenyi/journey-viewer-card/issues).
+
+## Add the card
+
+1. Open one of your own dashboards and select the pencil. If there is no pencil, open the three-dot menu and select *Edit dashboard*.
+2. Select the **+** where the card should go, and then the **By card** tab.
+3. Search for **Journey Viewer** and select it. It already shows your latest trip if it found a suitable sensor. If the card is not in the list, reload the page.
+4. Under *Sources*, check that *Entity* is the sensor you want.
+5. Under *Stats grid rows*, add the values you want to see. Then save.
+
+The automatic *Overview* dashboard cannot hold the card. If that is the only one you have, create a dashboard under *Settings > Dashboards* first.
+
+For Strava, pace, climb and heart rate are good choices. In YAML:
+
+```yaml
+type: custom:journey-viewer-card
+title: Strava
+sources:
+  - name: Strava
+    entity: sensor.recent_activity
+    icon: mdi:run
+label:
+  template: "{label}, {relative_day} {start_time}"
+stats_grid:
+  rows:
+    - { key: stats.distance_m, label: Distance, format: distance }
+    - { key: stats.duration_s, label: Moving time, format: duration }
+    - { key: stats.pace_s_per_km, label: Pace, format: pace }
+    - { key: stats.elevation_gain_m, label: Climb, format: elevation }
+    - { key: stats.average_heartrate_bpm, label: Heart rate, format: "{v:.0f} bpm" }
+    - { key: stats.calories_kcal, label: Energy, format: "{v:.0f} kcal" }
+```
 
 ## Configuration
 
@@ -261,7 +321,7 @@ Everything under `stats` is an open namespace: the stats grid reads any dot-path
 
 - The sensor lists each trip with `route_point_count`, the number of points there are, and without `route`.
 - When you page to a trip, the card calls the source's `route_service`. It must return `{route: [...]}`. The default is `toyota.get_trip_route`.
-- `route_service_data` is the payload. `$trip_id` and `$device_id` are filled in. The default, `{device_id: $device_id, trip_id: $trip_id}`, is for ha_toyota. For ha_strava use:
+- `route_service_data` is the payload. `$trip_id` and `$device_id` are filled in. The default, `{device_id: $device_id, trip_id: $trip_id}`, is for ha_toyota. With the sensors of ha_strava the card needs no service. If you have your own template sensor for Strava, use:
 
   ```yaml
   route_service: ha_strava.get_activity_route

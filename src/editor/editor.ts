@@ -61,6 +61,7 @@ import {
   detectSourcePreset,
   type Schema,
 } from "./schema.js";
+import { isStrava } from "../strava.js";
 import type {
   BarConfig,
   SourceConfig,
@@ -261,12 +262,12 @@ export class JourneyViewerCardEditor
     if (!this._config) return nothing;
     const c = this._config;
 
-    const topData = {
-      title: c.title,
-      order: c.order,
-      units: c.units,
-      default_index: c.default_index,
-    };
+    // Only the keys that are set, or undefined would hide the defaults.
+    const topData = Object.fromEntries(
+      (["title", "order", "units", "default_index"] as const)
+        .filter((k) => c[k] !== undefined)
+        .map((k) => [k, c[k]]),
+    );
 
     return html`
       <div class="jve-root">
@@ -371,7 +372,7 @@ export class JourneyViewerCardEditor
           .computeLabel=${this._computeLabel}
           @value-changed=${(ev: CustomEvent) => this._onSourceChange(i, ev)}
         ></ha-form>
-        ${this._renderRoutePreset(src, i)}
+        ${isStrava(this.hass, src.entity) ? nothing : this._renderRoutePreset(src, i)}
       </div>
     `;
   }

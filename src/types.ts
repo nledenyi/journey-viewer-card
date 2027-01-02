@@ -74,6 +74,11 @@ export interface TripStats {
   ev_distance_m?: number | null;
   charge_time_s?: number | null;
   charge_distance_m?: number | null;
+  /** Sport sources. */
+  pace_s_per_km?: number | null;
+  elevation_gain_m?: number | null;
+  average_heartrate_bpm?: number | null;
+  calories_kcal?: number | null;
   eco_time_s?: number | null;
   eco_distance_m?: number | null;
   power_time_s?: number | null;
@@ -109,6 +114,8 @@ export interface Trip {
    *  string matching (which is case-sensitive and brittle when the sensor's
    *  source label differs from the config's `name`). */
   source_entity?: string;
+  /** Sensor to open on a tap, when it is not `source_entity`. */
+  more_info_entity?: string;
   stats: TripStats;
   scores?: TripScores | null;
   behaviours?: Behaviour[] | null;
