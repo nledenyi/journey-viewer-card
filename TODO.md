@@ -2,7 +2,6 @@
 
 Roughly in order.
 
-- [ ] Encoded polyline on a trip. Accept a `polyline` string and decode it in the card, so that Strava-like sources need no service call.
 - [ ] Trip picker. Tap the label to choose a trip from a list or by date. Needed before the trip history below.
 - [ ] Accessibility. Keyboard access to the tap action, a label for the map, announce paging, larger buttons.
 - [ ] Smaller bundle. Minify it and drop `custom-card-helpers`.
