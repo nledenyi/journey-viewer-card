@@ -102,6 +102,21 @@ test("comes back after the sensor was unavailable", async ({ page, request }) =>
   await expect(card.locator("path.leaflet-interactive")).toHaveCount(10);
 });
 
+// Without a route service in the card: it has to find the one of ha_toyota.
+test("reads ha_toyota", async ({ page }) => {
+  const card = await open(page, "Toyota");
+  for (const [km, n, share] of [["13.00 km", 1, "46%"], ["14.00 km", 2, "43%"], ["15.00 km", 3, "40%"]]) {
+    await expect(card).toContainText(`${n} / 3`);
+    await expect(card).toContainText(km);
+    await expect(card).toContainText("0.50 L");
+    await expect(card).toContainText("88 / 100");
+    await expect(card).toContainText(share);
+    // Electric, petrol, and the two ends: the route came, with its flags.
+    await expect(card.locator("path.leaflet-interactive")).toHaveCount(4);
+    if (n < 3) await next(card).click();
+  }
+});
+
 test("reads ha_strava", async ({ page }) => {
   const card = await open(page, "Strava");
   for (const [name, n] of [["Evening walk", 1], ["Morning run", 2], ["Sunday ride", 3]]) {

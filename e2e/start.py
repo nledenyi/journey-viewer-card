@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Start a throwaway Home Assistant with the card, invented trips, and the
-latest ha_strava set up against a fake Strava. Everything stays on 127.0.0.1.
+latest ha_strava and ha_toyota, set up against fake servers. Everything stays
+on 127.0.0.1. With E2E_SOURCES=beta their pre-releases count too.
 
 usage: start.py <folder> <path to hass>   (the folder is created and can be deleted afterwards)
 
@@ -47,11 +48,20 @@ def wait_for(what, check, seconds=180):
     sys.exit(f"timed out: {what}")
 
 
-def install_strava(components):
-    """The latest release, pointed at the fake Strava."""
-    with urllib.request.urlopen("https://github.com/craibo/ha_strava/releases/latest") as r:
-        tag = r.url.rsplit("/", 1)[1]
-    with urllib.request.urlopen(f"https://github.com/craibo/ha_strava/archive/refs/tags/{tag}.zip") as r:
+def newest_release(repo):
+    if os.environ.get("E2E_SOURCES") != "beta":
+        with urllib.request.urlopen(f"https://github.com/{repo}/releases/latest") as r:
+            return r.url.rsplit("/", 1)[1]
+    headers = {"Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}"} if os.environ.get("GITHUB_TOKEN") else {}
+    request = urllib.request.Request(f"https://api.github.com/repos/{repo}/releases?per_page=1", headers=headers)
+    with urllib.request.urlopen(request) as r:
+        return json.load(r)[0]["tag_name"]
+
+
+def install(repo, components, change):
+    """The newest release. `change` gets the path and content of each Python file."""
+    tag = newest_release(repo)
+    with urllib.request.urlopen(f"https://github.com/{repo}/archive/refs/tags/{tag}.zip") as r:
         archive = zipfile.ZipFile(io.BytesIO(r.read()))
     for name in archive.namelist():
         _, _, path = name.partition("/")  # without the folder of the archive
@@ -59,12 +69,19 @@ def install_strava(components):
         if inner == path or name.endswith("/"):
             continue
         data = archive.read(name)
-        if name.endswith(".py"):
-            data = data.replace(b"https://www.strava.com", f"{BASE}/fake_strava".encode())
         target = components / inner
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
-    print("ha_strava", tag)
+        target.write_bytes(change(inner, data) if name.endswith(".py") else data)
+    print(repo, tag)
+
+
+def fake_strava(path, data):
+    return data.replace(b"https://www.strava.com", f"{BASE}/fake_strava".encode())
+
+
+def fake_toyota(path, data):
+    hook = b"\nfrom custom_components.e2e_demo.toyota import replace_server\n\nreplace_server()\n"
+    return data + hook if path in ("toyota/config_flow.py", "toyota/__init__.py") else data
 
 
 def set_up_strava():
@@ -87,6 +104,27 @@ def set_up_strava():
     wait_for("three Strava activities", lambda: exists("sensor.recent_activity_3_distance"))
 
 
+def set_up_toyota():
+    """The steps of the README."""
+    flow = call("/api/config/config_entries/flow", {"handler": "toyota"})
+    answers = {f["name"]: f["default"] for f in flow["data_schema"] if "default" in f}
+    result = call(f"/api/config/config_entries/flow/{flow['flow_id']}", {**answers, "email": "a@example.com", "password": "p"})
+    assert result["type"] == "create_entry", result
+    wait_for("the Toyota sensor", lambda: exists("sensor.test_car_recent_trips"))
+    flow = call("/api/config/config_entries/options/flow", {"handler": result["result"]["entry_id"]})
+    answers = {f["name"]: f["default"] for f in flow["data_schema"] if "default" in f}
+    answers["max_recent_trips"] = 10
+    result = call(f"/api/config/config_entries/options/flow/{flow['flow_id']}", answers)
+    assert result["type"] == "create_entry", result
+
+    def three_trips():
+        call("/api/services/button/press", {"entity_id": "button.test_car_refresh_recent_trips"})
+        time.sleep(2)
+        return (exists("sensor.test_car_recent_trips") or {}).get("state") == "3"
+
+    wait_for("three Toyota trips", three_trips)
+
+
 def exists(entity):
     try:
         return call(f"/api/states/{entity}")
@@ -101,7 +139,8 @@ def main():
     shutil.copytree(HERE / "ha", config)
     (config / "www").mkdir()
     shutil.copy(HERE.parent / "dist/journey-viewer-card.js", config / "www")
-    install_strava(config / "custom_components")
+    install("craibo/ha_strava", config / "custom_components", fake_strava)
+    install("pytoyoda/ha_toyota", config / "custom_components", fake_toyota)
     with open(folder / "ha.log", "w") as log:
         process = subprocess.Popen([hass, "-c", str(config)], stdout=log, stderr=log, start_new_session=True)
     (folder / "pid").write_text(str(process.pid))
@@ -122,6 +161,7 @@ def main():
     (folder / "token").write_text(token)
     wait_for("the start to finish", lambda: call("/api/config")["state"] == "RUNNING")
     set_up_strava()
+    set_up_toyota()
     print("Home Assistant", call("/api/config")["version"], "at", BASE)
 
 

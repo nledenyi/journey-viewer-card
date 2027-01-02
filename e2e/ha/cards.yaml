@@ -41,3 +41,15 @@ views:
               rows:
                 - { key: stats.distance_m, label: Distance, format: distance }
                 - { key: stats.pace_s_per_km, label: Pace, format: pace }
+      - type: grid
+        cards:
+          - type: custom:journey-viewer-card
+            title: Toyota
+            sources: [{ name: Toyota, entity: sensor.test_car_recent_trips }]
+            map: { polyline: { color_by: ev } }
+            stats_grid:
+              rows:
+                - { key: stats.distance_m, label: Distance, format: distance }
+                - { key: stats.fuel_consumption_ml, label: Fuel, format: L, decimals: 2 }
+                - { key: scores.global, label: Score, format: "{v} / 100" }
+                - { key: stats.ev_distance_m, ratio_of: stats.distance_m, label: EV share, format: "{v:.0%}" }

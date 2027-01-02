@@ -16,7 +16,7 @@ trap cleanup EXIT
 uv venv -q --python 3.14 "$E2E_DIR/venv"
 case $VERSION in
   stable) spec=(homeassistant) ;;
-  beta) spec=(--prerelease=allow homeassistant) ;;
+  beta) spec=(--prerelease=allow homeassistant); export E2E_SOURCES=beta ;;
   *) spec=("homeassistant==$VERSION") ;;
 esac
 uv pip install -q --python "$E2E_DIR/venv/bin/python" "${spec[@]}"
